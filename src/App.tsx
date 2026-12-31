@@ -1,0 +1,322 @@
+import { useEffect, useRef, useState } from 'react';
+import { LrtSimulatorEngine } from './game/engine';
+import {
+  AudioSettings,
+  ControlSettings,
+  GraphicsQuality,
+  MissionResult,
+  SaveProgress,
+  SessionConfig,
+  TelemetrySnapshot,
+  WeatherType,
+} from './game/types';
+import { ROUTES } from './game/data/routes';
+import { computeCareerRank, loadProgress, saveProgress } from './game/data/modes';
+import { MainMenu } from './components/MainMenu';
+import { GameHud } from './components/GameHud';
+import {
+  MissionResultModal,
+  PauseModal,
+  RouteMapModal,
+  SettingsModal,
+} from './components/Modals';
+
+type ScreenState = 'menu' | 'playing' | 'paused';
+
+const INITIAL_CONFIG: SessionConfig = {
+  trainId: 'jabodebek_inka',
+  routeId: 'jabodebek_cibubur',
+  startStationIndex: 0,
+  direction: 'forward',
+  modeId: 'driver',
+  weather: 'cerah',
+  timeHour: 8.2,
+  drivingMode: 'manual',
+  trackLine: 'A',
+};
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<LrtSimulatorEngine | null>(null);
+
+  const [progress, setProgress] = useState<SaveProgress>(() => loadProgress());
+  const [config, setConfig] = useState<SessionConfig>(INITIAL_CONFIG);
+  const [screen, setScreen] = useState<ScreenState>('menu');
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [result, setResult] = useState<MissionResult | null>(null);
+  const [contextLost, setContextLost] = useState(false);
+  const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
+  const [isTouchDevice, setIsTouchDevice] = useState(false);
+
+  // Detect touch device for automatic Android control layout
+  useEffect(() => {
+    setIsTouchDevice('ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 768);
+  }, []);
+
+  // Initialize Three.js WebGL simulation engine once inside isolated container
+  useEffect(() => {
+    const el = mountRef.current;
+    if (!el) return;
+
+    const initialSave = loadProgress();
+    const engine = new LrtSimulatorEngine(el, INITIAL_CONFIG, initialSave.graphicsQuality, {
+      onTelemetry: (snap) => setTelemetry(snap),
+      onMissionComplete: (res) => {
+        setResult(res);
+        setScreen('paused');
+        setProgress((prev) => {
+          const completedTrips = prev.completedTrips + 1;
+          const totalKm = prev.totalKm + res.distanceKm;
+          const key = `${res.routeName}_${res.modeName}`;
+          const unlockedBadges = res.badgeUnlocked && !prev.unlockedBadges.includes(res.badgeUnlocked)
+            ? [...prev.unlockedBadges, res.badgeUnlocked]
+            : prev.unlockedBadges;
+          const updated: SaveProgress = {
+            ...prev,
+            completedTrips,
+            totalKm,
+            careerRank: computeCareerRank(completedTrips, totalKm),
+            bestScoreByKey: {
+              ...prev.bestScoreByKey,
+              [key]: Math.max(prev.bestScoreByKey[key] || 0, res.score),
+            },
+            unlockedBadges,
+            recentTrips: [
+              {
+                date: new Date().toLocaleDateString('id-ID'),
+                routeName: res.routeName,
+                trainName: res.trainName,
+                modeName: res.modeName,
+                score: res.score,
+                grade: res.grade,
+                stops: res.stopsCompleted,
+              },
+              ...prev.recentTrips,
+            ].slice(0, 12),
+          };
+          saveProgress(updated);
+          return updated;
+        });
+      },
+      onContextLost: () => setContextLost(true),
+    });
+
+    engine.applyAudioSettings(initialSave.audio);
+    engine.setControlPrefs(
+      initialSave.controls.invertCameraDrag,
+      initialSave.controls.sensitivity,
+      initialSave.controls.autoAnnouncement,
+    );
+
+    engineRef.current = engine;
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  // Global hotkeys (H to collapse HUD, Escape to pause)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (screen !== 'playing' && screen !== 'paused') return;
+      if (e.key === 'h' || e.key === 'H') {
+        setDockCollapsed((prev) => !prev);
+      } else if (e.key === 'Escape') {
+        if (settingsOpen) {
+          setSettingsOpen(false);
+        } else if (mapOpen) {
+          setMapOpen(false);
+        } else if (result) {
+          // Wait for user button action
+        } else {
+          const nextPaused = screen === 'playing';
+          setScreen(nextPaused ? 'paused' : 'playing');
+          engineRef.current?.setPaused(nextPaused);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [screen, settingsOpen, mapOpen, result]);
+
+  const handleConfigChange = (next: SessionConfig) => {
+    setConfig(next);
+    // Live preview world updates when switching train/route/weather/time on menu
+    if (screen === 'menu' && engineRef.current) {
+      if (next.routeId !== config.routeId || next.trainId !== config.trainId) {
+        engineRef.current.buildWorld(next);
+      } else {
+        if (next.weather !== config.weather) engineRef.current.setWeather(next.weather);
+        if (next.timeHour !== config.timeHour) engineRef.current.setTimeHour(next.timeHour);
+      }
+    }
+  };
+
+  const handleStartGame = () => {
+    setResult(null);
+    setDockCollapsed(false);
+    setMapOpen(false);
+    setSettingsOpen(false);
+    engineRef.current?.startGame(config);
+    setScreen('playing');
+  };
+
+  const handlePauseToggle = (paused: boolean) => {
+    setScreen(paused ? 'paused' : 'playing');
+    engineRef.current?.setPaused(paused);
+  };
+
+  const handleReturnMenu = () => {
+    setResult(null);
+    setMapOpen(false);
+    setSettingsOpen(false);
+    setScreen('menu');
+    engineRef.current?.returnToMenu();
+  };
+
+  const handleGraphicsChange = (q: GraphicsQuality) => {
+    engineRef.current?.applyGraphicsQuality(q);
+    setProgress((prev) => {
+      const next = { ...prev, graphicsQuality: q };
+      saveProgress(next);
+      return next;
+    });
+  };
+
+  const handleAudioChange = (a: AudioSettings) => {
+    engineRef.current?.applyAudioSettings(a);
+    setProgress((prev) => {
+      const next = { ...prev, audio: a };
+      saveProgress(next);
+      return next;
+    });
+  };
+
+  const handleControlsChange = (c: ControlSettings) => {
+    engineRef.current?.setControlPrefs(c.invertCameraDrag, c.sensitivity, c.autoAnnouncement);
+    setProgress((prev) => {
+      const next = { ...prev, controls: c };
+      saveProgress(next);
+      return next;
+    });
+  };
+
+  const handleWeatherChange = (w: WeatherType) => {
+    setConfig((prev) => ({ ...prev, weather: w }));
+    engineRef.current?.setWeather(w);
+  };
+
+  const handleTimeChange = (h: number) => {
+    setConfig((prev) => ({ ...prev, timeHour: h }));
+    engineRef.current?.setTimeHour(h);
+  };
+
+  const showTouch =
+    progress.controls.touchControls === 'always' ||
+    (progress.controls.touchControls === 'auto' && isTouchDevice);
+
+  return (
+    <div className="relative w-full h-full overflow-hidden bg-[#090d14]">
+      {/* Dedicated Isolated WebGL Canvas Container */}
+      <div ref={mountRef} className="fixed inset-0 w-full h-full z-0" />
+
+      {contextLost && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090d14]/95 p-6 text-center">
+          <div className="max-w-md space-y-3">
+            <h2 className="text-xl font-bold text-white">Koneksi Grafis WebGL Terputus</h2>
+            <p className="text-sm text-slate-300">
+              Muat ulang halaman atau turunkan kualitas grafis ke Low agar perangkat dapat menjalankan simulasi dengan lancar.
+            </p>
+            <button
+              onClick={() => window.location.reload()}
+              className="px-5 py-2.5 text-sm font-bold text-white bg-red-600 rounded-md cursor-pointer"
+            >
+              Muat Ulang Simulator
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Menu over Live 3D Backdrop */}
+      {screen === 'menu' && (
+        <MainMenu
+          config={config}
+          progress={progress}
+          onConfigChange={handleConfigChange}
+          onStart={handleStartGame}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      )}
+
+      {/* Active Gameplay HUD & Bottom Collapsible Dock */}
+      {(screen === 'playing' || screen === 'paused') && telemetry && (
+        <GameHud
+          telemetry={telemetry}
+          dockCollapsed={dockCollapsed}
+          showTouchControls={showTouch}
+          onToggleDock={() => setDockCollapsed((p) => !p)}
+          onStepNotch={(d) => engineRef.current?.stepNotch(d)}
+          onSetNotch={(n) => engineRef.current?.setNotch(n)}
+          onEmergencyBrake={() => engineRef.current?.toggleEmergencyBrake()}
+          onToggleDoors={() => engineRef.current?.toggleDoors()}
+          onHorn={() => engineRef.current?.playHorn()}
+          onToggleLights={() => engineRef.current?.toggleLights()}
+          onToggleWiper={() => engineRef.current?.toggleWiper()}
+          onAnnouncement={() => engineRef.current?.triggerAnnouncement()}
+          onToggleAto={() => engineRef.current?.toggleDrivingMode()}
+          onSelectCamera={(m) => engineRef.current?.setCameraMode(m)}
+          onSwitchTrack={() => engineRef.current?.switchTrackAndReverse()}
+          onOpenPause={() => handlePauseToggle(true)}
+          onOpenMap={() => setMapOpen(true)}
+        />
+      )}
+
+      {/* Modals */}
+      {screen === 'paused' && !settingsOpen && !mapOpen && !result && (
+        <PauseModal
+          onResume={() => handlePauseToggle(false)}
+          onRestart={handleStartGame}
+          onSettings={() => setSettingsOpen(true)}
+          onFinishEarly={() => engineRef.current?.finishTrip()}
+          onMainMenu={handleReturnMenu}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          graphicsQuality={progress.graphicsQuality}
+          audio={progress.audio}
+          controls={progress.controls}
+          inGame={screen !== 'menu'}
+          weather={telemetry?.weather ?? config.weather}
+          timeHour={telemetry?.timeHour ?? config.timeHour}
+          onChangeGraphics={handleGraphicsChange}
+          onChangeAudio={handleAudioChange}
+          onChangeControls={handleControlsChange}
+          onChangeWeather={handleWeatherChange}
+          onChangeTime={handleTimeChange}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {mapOpen && telemetry && (
+        <RouteMapModal
+          route={ROUTES[config.routeId]}
+          currentStationName={telemetry.currentStationName}
+          nextStationName={telemetry.nextStationName}
+          onClose={() => setMapOpen(false)}
+        />
+      )}
+
+      {result && (
+        <MissionResultModal
+          result={result}
+          onReplay={handleStartGame}
+          onMainMenu={handleReturnMenu}
+        />
+      )}
+    </div>
+  );
+}

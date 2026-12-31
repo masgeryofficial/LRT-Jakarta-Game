@@ -1,0 +1,6 @@
+{
+  "name": "LRT Jakarta & Jabodebek Realistic Simulator 4D",
+  "description": "Game simulasi kereta LRT Indonesia 4D dengan armada PT INKA Jabodebek dan Hyundai Rotem LRT Jakarta, dua rute lengkap 24 stasiun, kota Jakarta hidup, kabin masinis interaktif, dan dukungan PC serta Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

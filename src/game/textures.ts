@@ -1,0 +1,779 @@
+import * as THREE from 'three';
+
+let cachedAnisotropy = 4;
+
+export function setTextureAnisotropy(maxAniso: number): void {
+  cachedAnisotropy = Math.min(8, Math.max(1, maxAniso));
+}
+
+function finalizeColorTex(canvas: HTMLCanvasElement, repeatX = 1, repeatY = 1): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = cachedAnisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function finalizeDataTex(canvas: HTMLCanvasElement, repeatX = 1, repeatY = 1): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = cachedAnisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export interface ProceduralTexturePack {
+  concreteMap: THREE.CanvasTexture;
+  concreteBump: THREE.CanvasTexture;
+  asphaltMap: THREE.CanvasTexture;
+  asphaltRoughness: THREE.CanvasTexture;
+  asphaltBump: THREE.CanvasTexture;
+  platformMap: THREE.CanvasTexture;
+  buildingGlassDay: THREE.CanvasTexture;
+  buildingGlassNight: THREE.CanvasTexture;
+  buildingApartmentDay: THREE.CanvasTexture;
+  buildingApartmentNight: THREE.CanvasTexture;
+  buildingCommercial: THREE.CanvasTexture;
+  buildingCommercialNight: THREE.CanvasTexture;
+  buildingResidential: THREE.CanvasTexture;
+  groundCityMap: THREE.CanvasTexture;
+  waterMap: THREE.CanvasTexture;
+  jabodebekLivery: THREE.CanvasTexture;
+  jakartaLivery: THREE.CanvasTexture;
+  krlLivery: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+function makeConcreteTextures() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#9aa1a8';
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 4200; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const v = 132 + Math.floor(Math.random() * 44);
+    ctx.fillStyle = `rgb(${v},${v + 2},${v + 3})`;
+    ctx.fillRect(x, y, 2 + Math.random() * 4, 2 + Math.random() * 4);
+  }
+  // Rain weathering streaks on Jakarta concrete viaducts
+  for (let i = 0; i < 36; i++) {
+    const sx = Math.random() * 512;
+    const g = ctx.createLinearGradient(sx, 0, sx, 160 + Math.random() * 280);
+    g.addColorStop(0, 'rgba(55,62,68,0.22)');
+    g.addColorStop(1, 'rgba(55,62,68,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(sx, 0, 3 + Math.random() * 8, 360);
+  }
+  // Formwork panel seams
+  ctx.strokeStyle = 'rgba(65,70,76,0.34)';
+  ctx.lineWidth = 2;
+  for (let y = 0; y < 512; y += 128) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(512, y);
+    ctx.stroke();
+  }
+  for (let x = 0; x < 512; x += 256) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, 512);
+    ctx.stroke();
+  }
+
+  const b = document.createElement('canvas');
+  b.width = 256;
+  b.height = 256;
+  const bctx = b.getContext('2d')!;
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2800; i++) {
+    const g = 96 + Math.floor(Math.random() * 64);
+    bctx.fillStyle = `rgb(${g},${g},${g})`;
+    bctx.fillRect(Math.random() * 256, Math.random() * 256, 3, 3);
+  }
+  return {
+    map: finalizeColorTex(c, 1, 2),
+    bump: finalizeDataTex(b, 1, 2),
+  };
+}
+
+function makeAsphaltTextures() {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 1024;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#282d34';
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // Aggregate mineral speckle
+  for (let i = 0; i < 14000; i++) {
+    const g = 30 + Math.floor(Math.random() * 34);
+    ctx.fillStyle = `rgb(${g},${g + 2},${g + 5})`;
+    ctx.fillRect(Math.random() * 1024, Math.random() * 1024, 2 + Math.random() * 2, 2 + Math.random() * 2);
+  }
+
+  // Dark tire wear polish strips per lane
+  [165, 390, 634, 859].forEach((lx) => {
+    const grad = ctx.createLinearGradient(lx - 45, 0, lx + 45, 0);
+    grad.addColorStop(0, 'rgba(10,12,16,0)');
+    grad.addColorStop(0.5, 'rgba(10,12,16,0.28)');
+    grad.addColorStop(1, 'rgba(10,12,16,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(lx - 45, 0, 90, 1024);
+  });
+
+  // Subtle asphalt cracks
+  ctx.strokeStyle = 'rgba(12,14,18,0.65)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 14; i++) {
+    let cx = Math.random() * 1024;
+    let cy = Math.random() * 1024;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    for (let s = 0; s < 7; s++) {
+      cx += (Math.random() - 0.5) * 44;
+      cy += 18 + Math.random() * 28;
+      ctx.lineTo(cx, cy);
+    }
+    ctx.stroke();
+  }
+
+  // Curbside concrete drainage strip & grate hints
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(0, 0, 26, 1024);
+  ctx.fillRect(998, 0, 26, 1024);
+  ctx.fillStyle = '#1e293b';
+  for (let y = 24; y < 1024; y += 160) {
+    ctx.fillRect(4, y, 16, 44);
+    ctx.fillRect(1004, y, 16, 44);
+  }
+
+  // Edge solid white markings
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.88)';
+  ctx.fillRect(40, 0, 14, 1024);
+  ctx.fillRect(970, 0, 14, 1024);
+
+  // Dashed white lane dividers (3 lanes each way)
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.78)';
+  for (let y = 24; y < 1024; y += 160) {
+    ctx.fillRect(274, y, 10, 82);
+    ctx.fillRect(740, y, 10, 82);
+  }
+
+  // Double yellow median lines
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(500, 0, 9, 1024);
+  ctx.fillRect(516, 0, 9, 1024);
+
+  const r = document.createElement('canvas');
+  r.width = 512;
+  r.height = 512;
+  const rctx = r.getContext('2d')!;
+  rctx.fillStyle = '#cfcfcf';
+  rctx.fillRect(0, 0, 512, 512);
+  // Glossy worn tire tracks
+  [82, 195, 317, 429].forEach((lx) => {
+    rctx.fillStyle = '#828282';
+    rctx.fillRect(lx - 18, 0, 36, 512);
+  });
+
+  const b = document.createElement('canvas');
+  b.width = 512;
+  b.height = 512;
+  const bctx = b.getContext('2d')!;
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 6500; i++) {
+    const v = 90 + Math.floor(Math.random() * 75);
+    bctx.fillStyle = `rgb(${v},${v},${v})`;
+    bctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+  }
+
+  return {
+    map: finalizeColorTex(c, 1, 1),
+    rough: finalizeDataTex(r, 1, 1),
+    bump: finalizeDataTex(b, 1, 1),
+  };
+}
+
+function makePlatformTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#d3d9e0';
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 2000; i++) {
+    const v = 195 + Math.floor(Math.random() * 28);
+    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    ctx.fillRect(Math.random() * 512, Math.random() * 512, 3, 3);
+  }
+  ctx.strokeStyle = 'rgba(71,85,105,0.28)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= 512; i += 64) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, 512);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.lineTo(512, i);
+    ctx.stroke();
+  }
+  // Tactile yellow dots strip
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(24, 0, 34, 512);
+  ctx.fillStyle = '#a16207';
+  for (let y = 6; y < 512; y += 16) {
+    for (let x = 30; x < 54; x += 10) {
+      ctx.beginPath();
+      ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(64, 0, 8, 512);
+
+  return finalizeColorTex(c, 1, 4);
+}
+
+function makeBuildingFacade(
+  style: 'glass' | 'apartment' | 'commercial' | 'residential',
+): { day: THREE.CanvasTexture; night: THREE.CanvasTexture } {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 1024;
+  const ctx = c.getContext('2d')!;
+
+  const n = document.createElement('canvas');
+  n.width = 512;
+  n.height = 1024;
+  const nctx = n.getContext('2d')!;
+  nctx.fillStyle = '#000000';
+  nctx.fillRect(0, 0, 512, 1024);
+
+  if (style === 'glass') {
+    const grad = ctx.createLinearGradient(0, 0, 0, 1024);
+    grad.addColorStop(0, '#2a455f');
+    grad.addColorStop(0.5, '#1e3247');
+    grad.addColorStop(1, '#182433');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 1024);
+
+    const cols = 10;
+    const rows = 26;
+    const cw = 512 / cols;
+    const rh = 1024 / rows;
+    for (let r = 0; r < rows; r++) {
+      const litFloor = Math.random() > 0.3;
+      for (let col = 0; col < cols; col++) {
+        const bright = 0.25 + Math.random() * 0.5;
+        ctx.fillStyle = `rgba(${Math.floor(110 + bright * 95)}, ${Math.floor(158 + bright * 72)}, ${Math.floor(205 + bright * 45)}, 0.88)`;
+        ctx.fillRect(col * cw + 4, r * rh + 4, cw - 8, rh - 8);
+        // Subtle interior ceiling blind reflection
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillRect(col * cw + 4, r * rh + 4, cw - 8, (rh - 8) * 0.35);
+
+        if (litFloor && Math.random() > 0.38) {
+          const warm = Math.random() > 0.32;
+          nctx.fillStyle = warm
+            ? `rgba(255, ${202 + Math.floor(Math.random() * 46)}, 132, 0.96)`
+            : `rgba(190, 228, 255, 0.92)`;
+          nctx.fillRect(col * cw + 4, r * rh + 4, cw - 8, rh - 8);
+        }
+      }
+      // Aluminum spandrel beam & vertical mullion accents
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, r * rh, 512, 4);
+    }
+    ctx.fillStyle = 'rgba(148,163,184,0.22)';
+    for (let col = 0; col < cols; col++) {
+      ctx.fillRect(col * cw, 0, 3, 1024);
+    }
+  } else if (style === 'apartment') {
+    ctx.fillStyle = '#d4d0c8';
+    ctx.fillRect(0, 0, 512, 1024);
+    const cols = 6;
+    const rows = 20;
+    const cw = 512 / cols;
+    const rh = 1024 / rows;
+    for (let r = 0; r < rows; r++) {
+      // Balcony slab horizontal projection stripe
+      ctx.fillStyle = '#9ca3af';
+      ctx.fillRect(0, r * rh + rh - 8, 512, 8);
+      for (let col = 0; col < cols; col++) {
+        // Recessed balcony opening + sliding door
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(col * cw + 10, r * rh + 8, cw - 20, rh - 18);
+        // Glass railing hint
+        ctx.fillStyle = 'rgba(148, 197, 233, 0.45)';
+        ctx.fillRect(col * cw + 8, r * rh + rh - 20, cw - 16, 12);
+        // AC outdoor unit
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(col * cw + cw - 22, r * rh + 14, 10, 8);
+        if (Math.random() > 0.52) {
+          nctx.fillStyle = Math.random() > 0.2 ? '#fde68a' : '#dbeafe';
+          nctx.fillRect(col * cw + 12, r * rh + 10, cw - 24, rh - 22);
+        }
+      }
+    }
+  } else if (style === 'commercial') {
+    // Ruko / shopping mall cladding with awning & shop signage bands
+    ctx.fillStyle = '#c2c5ca';
+    ctx.fillRect(0, 0, 512, 1024);
+    const cols = 6;
+    const rows = 14;
+    const cw = 512 / cols;
+    const rh = 1024 / rows;
+    for (let r = 0; r < rows; r++) {
+      if (r === rows - 2) {
+        // Ground-floor awning band
+        ctx.fillStyle = '#b91c1c';
+        ctx.fillRect(0, r * rh - 6, 512, 14);
+      }
+      for (let col = 0; col < cols; col++) {
+        ctx.fillStyle = r >= rows - 2 ? '#1e293b' : '#334155';
+        ctx.fillRect(col * cw + 8, r * rh + 10, cw - 16, rh - 20);
+        if (Math.random() > 0.48) {
+          nctx.fillStyle = r >= rows - 2 ? '#fef08a' : '#fed7aa';
+          nctx.fillRect(col * cw + 8, r * rh + 10, cw - 16, rh - 20);
+        }
+      }
+    }
+  } else {
+    // Indonesian tropical residential house facade with cream/terracotta/sage tones
+    ctx.fillStyle = '#dfd4c3';
+    ctx.fillRect(0, 0, 512, 1024);
+    const cols = 4;
+    const rows = 8;
+    const cw = 512 / cols;
+    const rh = 1024 / rows;
+    for (let r = 0; r < rows; r++) {
+      ctx.fillStyle = '#b5a795';
+      ctx.fillRect(0, r * rh, 512, 6);
+      for (let col = 0; col < cols; col++) {
+        ctx.fillStyle = '#29323d';
+        ctx.fillRect(col * cw + 20, r * rh + 24, cw - 40, rh - 48);
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(col * cw + 20, r * rh + 24, cw - 40, rh - 48);
+        if (Math.random() > 0.56) {
+          nctx.fillStyle = '#fcd34d';
+          nctx.fillRect(col * cw + 22, r * rh + 26, cw - 44, rh - 52);
+        }
+      }
+    }
+  }
+
+  return {
+    day: finalizeColorTex(c, 1, 1),
+    night: finalizeColorTex(n, 1, 1),
+  };
+}
+
+function makeCityGroundTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#384639';
+  ctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 64; i++) {
+    const x = (i % 8) * 64;
+    const y = Math.floor(i / 8) * 64;
+    const isPark = (i * 7 + 3) % 5 === 0;
+    ctx.fillStyle = isPark ? '#314e35' : '#4a4e54';
+    ctx.fillRect(x + 3, y + 3, 58, 58);
+    ctx.strokeStyle = '#2f343a';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(x, y, 64, 64);
+  }
+  return finalizeColorTex(c, 110, 110);
+}
+
+function makeWaterTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  // Authentic murky greenish-teal Jakarta canal / Ciliwung water tone
+  ctx.fillStyle = '#264f4b';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 120; i++) {
+    const y = Math.random() * 256;
+    const x = Math.random() * 256;
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(130, 185, 180, 0.22)' : 'rgba(18, 42, 40, 0.3)';
+    ctx.fillRect(x, y, 22 + Math.random() * 38, 2 + Math.random() * 3);
+  }
+  return finalizeColorTex(c, 2, 10);
+}
+
+/**
+ * High-res 2048x512 authentic LRT Jabodebek PT INKA livery:
+ * Metallic pearl white body, bold sweeping red-maroon ribbon, deep obsidian window mask,
+ * accurate door placement (3 double sliding doors per side), rubber seals, KAI/LRT branding.
+ */
+function makeJabodebekLiveryTexture() {
+  const c = document.createElement('canvas');
+  c.width = 2048;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+
+  // Pearl metallic white body gradient
+  const bodyGrad = ctx.createLinearGradient(0, 0, 0, 512);
+  bodyGrad.addColorStop(0, '#e5eaf0');
+  bodyGrad.addColorStop(0.18, '#f8fafc');
+  bodyGrad.addColorStop(0.75, '#eef2f6');
+  bodyGrad.addColorStop(1, '#d1d8e0');
+  ctx.fillStyle = bodyGrad;
+  ctx.fillRect(0, 0, 2048, 512);
+
+  // Dark upper cantrail trim
+  ctx.fillStyle = '#181e29';
+  ctx.fillRect(0, 0, 2048, 48);
+  ctx.fillStyle = '#b91c1c';
+  ctx.fillRect(0, 48, 2048, 12);
+
+  // Sleek continuous black panoramic window mask
+  ctx.fillStyle = '#0f141d';
+  ctx.fillRect(0, 118, 2048, 188);
+
+  // PT INKA signature dynamic red-maroon sweeping lower band
+  ctx.fillStyle = '#c81e2b';
+  ctx.fillRect(0, 368, 2048, 66);
+  // Subtle metallic dark-red lower stripe
+  ctx.fillStyle = '#881337';
+  ctx.fillRect(0, 434, 2048, 14);
+
+  // Sweeping angular corner chevrons
+  ctx.fillStyle = '#c81e2b';
+  ctx.beginPath();
+  ctx.moveTo(0, 306);
+  ctx.lineTo(310, 306);
+  ctx.lineTo(420, 372);
+  ctx.lineTo(0, 372);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(2048, 306);
+  ctx.lineTo(1738, 306);
+  ctx.lineTo(1628, 372);
+  ctx.lineTo(2048, 372);
+  ctx.closePath();
+  ctx.fill();
+
+  // Dark slate lower skirt
+  ctx.fillStyle = '#1e2430';
+  ctx.fillRect(0, 448, 2048, 64);
+
+  // Crisp operator typography
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 38px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('LRT JABODEBEK', 862, 415);
+  ctx.font = '700 22px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillText('PT INKA · GoA 3', 1320, 488);
+  ctx.fillText('KAI', 66, 412);
+
+  // 3 realistic double sliding plug doors per car side
+  const doorPositions = [330, 954, 1578];
+  doorPositions.forEach((dx) => {
+    // Door frame recess
+    ctx.fillStyle = '#dbe2ea';
+    ctx.fillRect(dx, 108, 140, 340);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(dx, 108, 140, 340);
+    // Center rubber gasket
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(dx + 66, 108, 8, 340);
+    // Red lower livery continuity on doors
+    ctx.fillStyle = '#c81e2b';
+    ctx.fillRect(dx + 3, 368, 134, 66);
+    ctx.fillStyle = '#881337';
+    ctx.fillRect(dx + 3, 434, 134, 12);
+    // Door safety yellow warning stripe
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(dx + 8, 336, 52, 8);
+    ctx.fillRect(dx + 80, 336, 52, 8);
+    // Door recessed glass windows with subtle sky glint
+    [dx + 12, dx + 82].forEach((wx) => {
+      const g = ctx.createLinearGradient(wx, 134, wx + 46, 290);
+      g.addColorStop(0, '#1e3a5f');
+      g.addColorStop(0.45, '#0f172a');
+      g.addColorStop(1, '#1e293b');
+      ctx.fillStyle = g;
+      ctx.fillRect(wx, 134, 46, 156);
+    });
+  });
+
+  // Wide tinted passenger side windows
+  [90, 525, 725, 1150, 1350, 1775].forEach((wx) => {
+    const wg = ctx.createLinearGradient(wx, 136, wx, 286);
+    wg.addColorStop(0, '#334f6e');
+    wg.addColorStop(0.5, '#0f172a');
+    wg.addColorStop(1, '#1a2636');
+    ctx.fillStyle = wg;
+    ctx.fillRect(wx, 136, 155, 148);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(wx, 136, 155, 148);
+    // Diagonal reflection highlight
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.beginPath();
+    ctx.moveTo(wx + 20, 136);
+    ctx.lineTo(wx + 55, 136);
+    ctx.lineTo(wx + 15, 284);
+    ctx.lineTo(wx, 284);
+    ctx.closePath();
+    ctx.fill();
+  });
+
+  return finalizeColorTex(c, 1, 1);
+}
+
+/**
+ * High-res 2048x512 authentic LRT Jakarta Hyundai Rotem livery:
+ * Crisp Sang Saka Merah Putih palette with diagonal stylized Garuda wing stripes,
+ * boxy high-ceiling urban LRV proportion, distinctive red door accents & branding.
+ */
+function makeJakartaLiveryTexture() {
+  const c = document.createElement('canvas');
+  c.width = 2048;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+
+  const bodyGrad = ctx.createLinearGradient(0, 0, 0, 512);
+  bodyGrad.addColorStop(0, '#ffffff');
+  bodyGrad.addColorStop(0.8, '#f1f5f9');
+  bodyGrad.addColorStop(1, '#dbe2ea');
+  ctx.fillStyle = bodyGrad;
+  ctx.fillRect(0, 0, 2048, 512);
+
+  // Dark slate roof frame
+  ctx.fillStyle = '#1f2937';
+  ctx.fillRect(0, 0, 2048, 40);
+
+  // Clean dark glass band
+  ctx.fillStyle = '#111827';
+  ctx.fillRect(0, 128, 2048, 174);
+
+  // Signature stylized Garuda wing diagonal red stripes near nose & rear
+  ctx.fillStyle = '#dc2626';
+  for (let i = 0; i < 5; i++) {
+    ctx.beginPath();
+    ctx.moveTo(30 + i * 54, 444);
+    ctx.lineTo(220 + i * 54, 304);
+    ctx.lineTo(252 + i * 54, 304);
+    ctx.lineTo(62 + i * 54, 444);
+    ctx.closePath();
+    ctx.fill();
+  }
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.moveTo(1740 + i * 54, 444);
+    ctx.lineTo(1920 + i * 54, 304);
+    ctx.lineTo(1950 + i * 54, 304);
+    ctx.lineTo(1770 + i * 54, 444);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Horizontal red waist accent
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(0, 384, 2048, 56);
+
+  // Lower charcoal skirt
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(0, 440, 2048, 72);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 38px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('LRT JAKARTA', 884, 424);
+  ctx.font = '700 22px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillText('HYUNDAI ROTEM', 88, 484);
+
+  // 3 sliding doors with prominent white-and-red Hyundai Rotem frame
+  [335, 954, 1572].forEach((dx) => {
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(dx, 108, 142, 334);
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(dx, 108, 142, 334);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(dx + 68, 108, 6, 334);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(dx + 3, 384, 136, 56);
+    [dx + 14, dx + 82].forEach((wx) => {
+      const g = ctx.createLinearGradient(wx, 134, wx, 294);
+      g.addColorStop(0, '#3b5978');
+      g.addColorStop(1, '#0f172a');
+      ctx.fillStyle = g;
+      ctx.fillRect(wx, 134, 46, 160);
+    });
+  });
+
+  // Passenger windows
+  [85, 535, 735, 1152, 1352, 1775].forEach((wx) => {
+    const wg = ctx.createLinearGradient(wx, 142, wx, 286);
+    wg.addColorStop(0, '#3a5673');
+    wg.addColorStop(1, '#0f172a');
+    ctx.fillStyle = wg;
+    ctx.fillRect(wx, 142, 156, 144);
+  });
+
+  return finalizeColorTex(c, 1, 1);
+}
+
+/** Authentic KRL Commuterline red-yellow-stainless livery for conventional trains at Manggarai */
+function makeKrlLiveryTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(0, 88, 512, 22);
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(0, 76, 512, 12);
+  ctx.fillStyle = '#0f172a';
+  [36, 120, 204, 288, 372, 444].forEach((wx) => {
+    ctx.fillRect(wx, 34, 52, 34);
+  });
+  return finalizeColorTex(c, 1, 1);
+}
+
+export function createStationSignTexture(
+  stationName: string,
+  code: string,
+  accentHex: string,
+  isExpansion = false,
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = isExpansion ? '#1e293b' : '#0f172a';
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.fillStyle = isExpansion ? '#f59e0b' : accentHex;
+  ctx.fillRect(0, 0, 18, 128);
+  ctx.fillRect(0, 114, 512, 14);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 42px "Plus Jakarta Sans", sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(stationName, 36, isExpansion ? 48 : 60, 380);
+
+  ctx.fillStyle = isExpansion ? '#fbbf24' : '#94a3b8';
+  ctx.font = '600 18px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(isExpansion ? 'SKENARIO EKSPANSI MASA DEPAN' : `STASIUN · ${code}`, 36, 92);
+
+  ctx.fillStyle = isExpansion ? '#f59e0b' : accentHex;
+  ctx.fillRect(428, 30, 64, 54);
+  ctx.fillStyle = isExpansion ? '#0f172a' : '#ffffff';
+  ctx.font = 'bold 24px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(code, 460, 58);
+  ctx.textAlign = 'left';
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = cachedAnisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createLedBoardTexture(destination: string, accentHex: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 96;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#05070b';
+  ctx.fillRect(0, 0, 512, 96);
+  ctx.fillStyle = accentHex;
+  ctx.fillRect(10, 14, 10, 68);
+  ctx.fillStyle = '#fbbf24';
+  ctx.font = 'bold 34px "JetBrains Mono", monospace';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(destination.toUpperCase(), 32, 49, 465);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = cachedAnisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createProceduralTexturePack(): ProceduralTexturePack {
+  const concrete = makeConcreteTextures();
+  const asphalt = makeAsphaltTextures();
+  const platformMap = makePlatformTexture();
+  const glass = makeBuildingFacade('glass');
+  const apt = makeBuildingFacade('apartment');
+  const commercial = makeBuildingFacade('commercial');
+  const residential = makeBuildingFacade('residential');
+  const groundCityMap = makeCityGroundTexture();
+  const waterMap = makeWaterTexture();
+  const jabodebekLivery = makeJabodebekLiveryTexture();
+  const jakartaLivery = makeJakartaLiveryTexture();
+  const krlLivery = makeKrlLiveryTexture();
+
+  const all: THREE.CanvasTexture[] = [
+    concrete.map,
+    concrete.bump,
+    asphalt.map,
+    asphalt.rough,
+    asphalt.bump,
+    platformMap,
+    glass.day,
+    glass.night,
+    apt.day,
+    apt.night,
+    commercial.day,
+    commercial.night,
+    residential.day,
+    groundCityMap,
+    waterMap,
+    jabodebekLivery,
+    jakartaLivery,
+    krlLivery,
+  ];
+
+  return {
+    concreteMap: concrete.map,
+    concreteBump: concrete.bump,
+    asphaltMap: asphalt.map,
+    asphaltRoughness: asphalt.rough,
+    asphaltBump: asphalt.bump,
+    platformMap,
+    buildingGlassDay: glass.day,
+    buildingGlassNight: glass.night,
+    buildingApartmentDay: apt.day,
+    buildingApartmentNight: apt.night,
+    buildingCommercial: commercial.day,
+    buildingCommercialNight: commercial.night,
+    buildingResidential: residential.day,
+    groundCityMap,
+    waterMap,
+    jabodebekLivery,
+    jakartaLivery,
+    krlLivery,
+    dispose: () => {
+      all.forEach((t) => t.dispose());
+    },
+  };
+}

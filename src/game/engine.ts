@@ -1,0 +1,1229 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  CameraMode,
+  DoorState,
+  DrivingMode,
+  GRAPHICS_PRESETS,
+  GraphicsQuality,
+  MissionResult,
+  RouteDirection,
+  SessionConfig,
+  TelemetrySnapshot,
+  WeatherType,
+  formatClock,
+  isRushHour,
+} from './types';
+import { ROUTES, TRAIN_SPECS } from './data/routes';
+import { GAME_MODES } from './data/modes';
+import { LrtAudioEngine } from './audio';
+import { ProceduralTexturePack, createProceduralTexturePack, setTextureAnisotropy } from './textures';
+import { BuiltTrack, buildRouteTrack } from './trackBuilder';
+import { BuiltTrain, buildTrain } from './trainBuilder';
+import { BuiltStationsBundle, buildAllStations } from './stationBuilder';
+import { BuiltCity, buildJakartaCity } from './cityBuilder';
+import { BuiltNpcSystem, buildNpcSystem } from './npcBuilder';
+import { EnvironmentRig, createEnvironmentRig } from './environment';
+
+export interface EngineCallbacks {
+  onTelemetry: (snap: TelemetrySnapshot) => void;
+  onMissionComplete: (result: MissionResult) => void;
+  onContextLost: () => void;
+}
+
+export class LrtSimulatorEngine {
+  private container: HTMLElement;
+  private callbacks: EngineCallbacks;
+  private isSoftwareGl: boolean;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private textures: ProceduralTexturePack;
+  private envRig: EnvironmentRig;
+  private audio: LrtAudioEngine;
+
+  private track: BuiltTrack | null = null;
+  private train: BuiltTrain | null = null;
+  private stations: BuiltStationsBundle | null = null;
+  private city: BuiltCity | null = null;
+  private npcs: BuiltNpcSystem | null = null;
+
+  private config: SessionConfig;
+  private graphicsQuality: GraphicsQuality = 'medium';
+  private activeMode: 'menu' | 'playing' | 'paused' = 'menu';
+
+  // Simulation physics & operational state
+  private s = 0; // Train front car centerline arc distance
+  private speedMs = 0;
+  private notch = 0; // -4..+4
+  private emergencyBrake = false;
+  private drivingMode: DrivingMode = 'manual';
+  private direction: RouteDirection = 'forward';
+  private trackLine: 'A' | 'B' = 'A';
+  private doorState: DoorState = 'closed';
+  private doorProgress = 0;
+  private lightsOn = true;
+  private cabLightOn = true;
+  private wiperOn = false;
+  private weather: WeatherType = 'cerah';
+  private timeHour = 8.2;
+  private cameraMode: CameraMode = 'driver';
+  private wheelRotation = 0;
+  private wiperPhase = 0;
+  private suspPhase = 0;
+  private overspeedTimer = 0;
+  private atoDwellTimer = 0;
+  private autoAnnouncementEnabled = true;
+
+  // Trip scoring & stats
+  private visitedStationIndices = new Set<number>();
+  private lastAnnouncedStation = -1;
+  private stopErrorsMeters: number[] = [];
+  private overspeedEvents = 0;
+  private emergencyBrakeCount = 0;
+  private maxSpeedRecordedKmh = 0;
+  private distanceTraveledM = 0;
+  private tripElapsedSeconds = 0;
+  private comfortRating = 100;
+  private score = 1000;
+  private passengersOnBoard = 140;
+  private activeAlert: string | null = null;
+  private activeAlertLevel: 'info' | 'warning' | 'danger' | 'success' = 'info';
+  private activeAlertTimeout = 0;
+  private isTerminusReached = false;
+  private missionEnded = false;
+
+  // Camera orbit/drag state
+  private dragActive = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+  private camYaw = 0;
+  private camPitch = 0;
+  private freeOrbitYaw = 0.6;
+  private freeOrbitPitch = 0.35;
+  private freeOrbitDist = 28;
+  private invertCameraDrag = false;
+  private cameraSensitivity = 1.0;
+
+  private raycaster = new THREE.Raycaster();
+  private pointerNdc = new THREE.Vector2();
+
+  // Loop management
+  private frameId = 0;
+  private lastTimeMs = 0;
+  private telemetryTimer = 0;
+  private cabScreenTimer = 0;
+  private disposed = false;
+
+  // Pre-allocated math helpers (zero GC inside render loop!)
+  private _pos = new THREE.Vector3();
+  private _tan = new THREE.Vector3();
+  private _right = new THREE.Vector3();
+  private _targetPos = new THREE.Vector3();
+  private _lookTarget = new THREE.Vector3();
+  private _camDesiredPos = new THREE.Vector3();
+  private _camDesiredLook = new THREE.Vector3();
+  private _up = new THREE.Vector3(0, 1, 0);
+
+  private resizeObserver: ResizeObserver;
+  private keyDownHandler: (e: KeyboardEvent) => void;
+  private pointerDownHandler: (e: PointerEvent) => void;
+  private pointerMoveHandler: (e: PointerEvent) => void;
+  private pointerUpHandler: () => void;
+  private wheelHandler: (e: WheelEvent) => void;
+  private contextLostHandler: (e: Event) => void;
+
+  constructor(
+    container: HTMLElement,
+    initialConfig: SessionConfig,
+    initialQuality: GraphicsQuality,
+    callbacks: EngineCallbacks,
+  ) {
+    this.container = container;
+    this.config = { ...initialConfig };
+    this.graphicsQuality = initialQuality;
+    this.callbacks = callbacks;
+
+    this.isSoftwareGl = (() => {
+      try {
+        const gl = document.createElement('canvas').getContext('webgl2');
+        if (!gl) return true;
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        const gpu = String(gl.getParameter(param));
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return true;
+      }
+    })();
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && GRAPHICS_PRESETS[initialQuality].shadows;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, GRAPHICS_PRESETS[initialQuality].pixelRatioCap),
+    );
+    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+    container.appendChild(this.renderer.domElement);
+
+    setTextureAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
+
+    this.scene = new THREE.Scene();
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    const preset = GRAPHICS_PRESETS[initialQuality];
+    this.camera = new THREE.PerspectiveCamera(
+      62,
+      (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight),
+      0.2,
+      preset.drawDistance,
+    );
+
+    this.textures = createProceduralTexturePack();
+    this.envRig = createEnvironmentRig(this.scene, this.isSoftwareGl);
+    this.scene.add(this.envRig.group);
+    this.audio = new LrtAudioEngine();
+
+    // Load initial live 3D showcase world
+    this.buildWorld(initialConfig);
+
+    // Events
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(container);
+
+    this.keyDownHandler = (e) => this.handleKeyDown(e);
+    this.pointerDownHandler = (e) => this.handlePointerDown(e);
+    this.pointerMoveHandler = (e) => this.handlePointerMove(e);
+    this.pointerUpHandler = () => {
+      this.dragActive = false;
+    };
+    this.wheelHandler = (e) => {
+      if (this.cameraMode === 'free' || this.cameraMode === 'third_person') {
+        this.freeOrbitDist = THREE.MathUtils.clamp(this.freeOrbitDist + e.deltaY * 0.025, 10, 95);
+      }
+    };
+    this.contextLostHandler = (e) => {
+      e.preventDefault();
+      this.callbacks.onContextLost();
+    };
+
+    window.addEventListener('keydown', this.keyDownHandler);
+    this.renderer.domElement.addEventListener('pointerdown', this.pointerDownHandler);
+    window.addEventListener('pointermove', this.pointerMoveHandler);
+    window.addEventListener('pointerup', this.pointerUpHandler);
+    this.renderer.domElement.addEventListener('wheel', this.wheelHandler, { passive: true });
+    this.renderer.domElement.addEventListener('webglcontextlost', this.contextLostHandler);
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.lastTimeMs = performance.now();
+    this.startLoop();
+  }
+
+  private clearWorld(): void {
+    if (this.track) {
+      this.scene.remove(this.track.group);
+      this.track.dispose();
+      this.track = null;
+    }
+    if (this.stations) {
+      this.scene.remove(this.stations.group);
+      this.stations.dispose();
+      this.stations = null;
+    }
+    if (this.city) {
+      this.scene.remove(this.city.group);
+      this.city.dispose();
+      this.city = null;
+    }
+    if (this.npcs) {
+      this.scene.remove(this.npcs.group);
+      this.npcs.dispose();
+      this.npcs = null;
+    }
+    if (this.train) {
+      this.train.cars.forEach((c) => this.scene.remove(c));
+      this.train.dispose();
+      this.train = null;
+    }
+  }
+
+  public buildWorld(cfg: SessionConfig): void {
+    this.clearWorld();
+    this.config = { ...cfg };
+
+    const route = ROUTES[cfg.routeId];
+    const modeDef = GAME_MODES[cfg.modeId];
+
+    this.track = buildRouteTrack(route, this.textures);
+    this.scene.add(this.track.group);
+
+    this.stations = buildAllStations(route, this.track, this.textures);
+    this.scene.add(this.stations.group);
+
+    this.city = buildJakartaCity(route, this.track, this.textures);
+    this.scene.add(this.city.group);
+
+    this.npcs = buildNpcSystem(route, this.track);
+    this.scene.add(this.npcs.group);
+
+    const destStation =
+      cfg.direction === 'forward'
+        ? route.stations[route.stations.length - 1]
+        : route.stations[0];
+    this.train = buildTrain(cfg.trainId, this.textures, destStation.shortName);
+    this.train.cars.forEach((c) => this.scene.add(c));
+    this.audio.setTrainId(cfg.trainId);
+
+    // Position train at selected start station
+    const clampedIdx = THREE.MathUtils.clamp(cfg.startStationIndex, 0, route.stations.length - 1);
+    this.s = this.track.stationDistances[clampedIdx];
+    this.direction = cfg.direction;
+    this.trackLine = cfg.direction === 'forward' ? 'A' : 'B';
+    this.speedMs = 0;
+    this.notch = 0;
+    this.emergencyBrake = false;
+    this.doorState = 'closed';
+    this.doorProgress = 0;
+    this.drivingMode = cfg.drivingMode;
+    this.weather = cfg.weather;
+    this.timeHour = cfg.timeHour;
+    this.wiperOn = cfg.weather === 'hujan';
+    this.cameraMode = modeDef.defaultCamera || 'driver';
+    this.camYaw = 0;
+    this.camPitch = 0;
+    this.overspeedTimer = 0;
+    this.atoDwellTimer = 0;
+
+    // Reset trip tracking
+    this.visitedStationIndices.clear();
+    this.visitedStationIndices.add(clampedIdx);
+    this.lastAnnouncedStation = clampedIdx;
+    this.stopErrorsMeters = [];
+    this.overspeedEvents = 0;
+    this.emergencyBrakeCount = 0;
+    this.maxSpeedRecordedKmh = 0;
+    this.distanceTraveledM = 0;
+    this.tripElapsedSeconds = 0;
+    this.comfortRating = 100;
+    this.score = 1000;
+    this.passengersOnBoard = isRushHour(this.timeHour) ? 260 : 120;
+    this.isTerminusReached = false;
+    this.missionEnded = false;
+
+    this.placeTrainCars(0);
+    this.snapCameraImmediate();
+    this.emitTelemetry();
+  }
+
+  public startGame(cfg: SessionConfig): void {
+    this.audio.unlock();
+    this.buildWorld(cfg);
+    this.activeMode = 'playing';
+    const route = ROUTES[cfg.routeId];
+    const dest = cfg.direction === 'forward' ? route.stations[route.stations.length - 1].name : route.stations[0].name;
+    const startName = route.stations[cfg.startStationIndex]?.name || route.stations[0].name;
+    this.showAlert(`Berangkat dari ${startName} menuju ${dest}`, 'info', 4.5);
+    if (this.autoAnnouncementEnabled) {
+      this.audio.playChimeAndAnnounce(
+        `Selamat datang di ${TRAIN_SPECS[cfg.trainId].operator}. Kereta tujuan ${dest} akan segera berangkat dari Stasiun ${startName}.`,
+      );
+    }
+  }
+
+  public setPaused(paused: boolean): void {
+    if (this.activeMode === 'menu') return;
+    this.activeMode = paused ? 'paused' : 'playing';
+    this.lastTimeMs = performance.now();
+  }
+
+  public returnToMenu(): void {
+    this.activeMode = 'menu';
+    this.speedMs = 11.5; // Gentle animated cruising speed on menu backdrop
+    this.doorState = 'closed';
+    this.doorProgress = 0;
+    this.emitTelemetry();
+  }
+
+  public applyGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    const p = GRAPHICS_PRESETS[quality];
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && p.shadows;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, p.pixelRatioCap));
+    this.camera.far = p.drawDistance;
+    this.camera.updateProjectionMatrix();
+  }
+
+  public applyAudioSettings(s: Parameters<LrtAudioEngine['applySettings']>[0]): void {
+    this.audio.applySettings(s);
+  }
+
+  public setControlPrefs(invertDrag: boolean, sensitivity: number, autoAnnounce: boolean): void {
+    this.invertCameraDrag = invertDrag;
+    this.cameraSensitivity = sensitivity;
+    this.autoAnnouncementEnabled = autoAnnounce;
+  }
+
+  public setWeather(weather: WeatherType): void {
+    this.weather = weather;
+    this.wiperOn = weather === 'hujan';
+    this.emitTelemetry();
+  }
+
+  public setTimeHour(hour: number): void {
+    this.timeHour = ((hour % 24) + 24) % 24;
+    this.emitTelemetry();
+  }
+
+  // ===== TRAIN CONTROLS =====
+  public setNotch(newNotch: number): void {
+    this.audio.unlock();
+    if (this.emergencyBrake && newNotch > 0) {
+      this.showAlert('Lepas Rem Darurat terlebih dahulu!', 'warning', 2.5);
+      return;
+    }
+    if (this.doorState !== 'closed' && newNotch > 0) {
+      this.showAlert('Pintu masih terbuka! Tutup pintu sebelum bergerak.', 'danger', 2.8);
+      this.audio.playAlertTone();
+      return;
+    }
+    if (this.drivingMode === 'ato') {
+      this.drivingMode = 'manual';
+      this.showAlert('Beralih ke kendali Manual Masinis.', 'info', 2.2);
+    }
+    this.notch = THREE.MathUtils.clamp(Math.round(newNotch), -4, 4);
+    this.emitTelemetry();
+  }
+
+  public stepNotch(delta: number): void {
+    this.setNotch(this.notch + delta);
+  }
+
+  public toggleEmergencyBrake(): void {
+    this.audio.unlock();
+    this.emergencyBrake = !this.emergencyBrake;
+    if (this.emergencyBrake) {
+      this.notch = -4;
+      this.emergencyBrakeCount++;
+      this.comfortRating = Math.max(20, this.comfortRating - 12);
+      this.score = Math.max(0, this.score - 60);
+      this.audio.playAlertTone();
+      this.showAlert('REM DARURAT AKTIF!', 'danger', 3.5);
+    } else {
+      this.notch = -1;
+      this.showAlert('Rem darurat dilepas.', 'info', 2.0);
+    }
+    this.emitTelemetry();
+  }
+
+  public toggleDoors(): void {
+    this.audio.unlock();
+    if (this.doorState === 'closed' || this.doorState === 'closing') {
+      if (this.speedMs > 0.35) {
+        this.showAlert('Hentikan kereta penuh sebelum membuka pintu!', 'warning', 2.5);
+        this.audio.playAlertTone();
+        return;
+      }
+      const stIdx = this.findCurrentStationZone();
+      if (stIdx === -1) {
+        this.showAlert('Pintu hanya dapat dibuka di zona peron stasiun.', 'warning', 2.8);
+        return;
+      }
+      this.doorState = 'opening';
+      this.notch = Math.min(this.notch, 0);
+      this.audio.playDoorSlide(true);
+      this.recordStationStop(stIdx);
+    } else {
+      this.doorState = 'closing';
+      this.audio.playDoorSlide(false);
+    }
+    this.emitTelemetry();
+  }
+
+  public openDoors(): void {
+    if (this.doorState === 'closed' || this.doorState === 'closing') this.toggleDoors();
+  }
+
+  public closeDoors(): void {
+    if (this.doorState === 'open' || this.doorState === 'opening') this.toggleDoors();
+  }
+
+  public toggleLights(): void {
+    this.audio.unlock();
+    this.lightsOn = !this.lightsOn;
+    this.emitTelemetry();
+  }
+
+  public toggleCabLight(): void {
+    this.audio.unlock();
+    this.cabLightOn = !this.cabLightOn;
+    this.emitTelemetry();
+  }
+
+  public toggleWiper(): void {
+    this.wiperOn = !this.wiperOn;
+    this.emitTelemetry();
+  }
+
+  public toggleDrivingMode(): void {
+    this.audio.unlock();
+    this.drivingMode = this.drivingMode === 'manual' ? 'ato' : 'manual';
+    this.showAlert(
+      this.drivingMode === 'ato' ? 'Mode Otomatis GoA3 (ATO) diaktifkan.' : 'Mode Manual Masinis diaktifkan.',
+      'info',
+      2.6,
+    );
+    this.emitTelemetry();
+  }
+
+  public playHorn(): void {
+    this.audio.playHorn();
+    this.showAlert('Klakson dibunyikan.', 'info', 1.4);
+  }
+
+  public triggerAnnouncement(): void {
+    const info = this.getNextStationInfo();
+    const route = ROUTES[this.config.routeId];
+    const dest = this.direction === 'forward' ? route.stations[route.stations.length - 1].name : route.stations[0].name;
+    const text =
+      this.findCurrentStationZone() >= 0
+        ? `Stasiun ${route.stations[this.findCurrentStationZone()].name}. Pintu dibuka, harap hati-hati melangkah. Perjalanan selanjutnya menuju ${dest}.`
+        : `Perhatian penumpang, stasiun berikutnya adalah Stasiun ${info.name}. Harap bersiap bagi penumpang yang akan turun.`;
+    this.audio.playChimeAndAnnounce(text);
+    this.showAlert('Pengumuman stasiun disiarkan.', 'info', 2.4);
+  }
+
+  public switchTrackAndReverse(): void {
+    if (!this.track) return;
+    if (this.speedMs > 0.35 || this.doorState !== 'closed') {
+      this.showAlert('Hentikan kereta & tutup pintu untuk pindah jalur.', 'warning', 2.5);
+      return;
+    }
+    this.direction = this.direction === 'forward' ? 'reverse' : 'forward';
+    this.trackLine = this.trackLine === 'A' ? 'B' : 'A';
+    const route = ROUTES[this.config.routeId];
+    const dest = this.direction === 'forward' ? route.stations[route.stations.length - 1].shortName : route.stations[0].shortName;
+    this.train?.setDestination(dest);
+    this.isTerminusReached = false;
+    this.showAlert(`Berpindah ke Jalur ${this.trackLine} menuju ${dest}.`, 'success', 3.0);
+    this.emitTelemetry();
+  }
+
+  public setCameraMode(mode: CameraMode): void {
+    this.cameraMode = mode;
+    this.camYaw = 0;
+    this.camPitch = 0;
+    const inside = mode === 'driver' || mode === 'passenger' || mode === 'interior';
+    this.audio.setAcousticMode(inside, 0);
+    this.emitTelemetry();
+  }
+
+  public cycleCamera(): void {
+    const order: CameraMode[] = ['driver', 'third_person', 'front', 'rear', 'side', 'passenger', 'interior', 'free'];
+    const idx = order.indexOf(this.cameraMode);
+    this.setCameraMode(order[(idx + 1) % order.length]);
+  }
+
+  private showAlert(text: string, level: 'info' | 'warning' | 'danger' | 'success', duration = 2.6): void {
+    this.activeAlert = text;
+    this.activeAlertLevel = level;
+    this.activeAlertTimeout = duration;
+  }
+
+  private findCurrentStationZone(): number {
+    if (!this.track) return -1;
+    let best = -1;
+    let bestDist = Infinity;
+    this.track.stationDistances.forEach((sd, i) => {
+      const d = Math.abs(this.s - sd);
+      if (d < 22 && d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    });
+    return best;
+  }
+
+  private getNextStationInfo(): { idx: number; name: string; distanceM: number; isExpansion: boolean } {
+    const route = ROUTES[this.config.routeId];
+    if (!this.track) return { idx: 0, name: route.stations[0].name, distanceM: 0, isExpansion: false };
+
+    if (this.direction === 'forward') {
+      for (let i = 0; i < this.track.stationDistances.length; i++) {
+        const d = this.track.stationDistances[i] - this.s;
+        if (d > -10) {
+          const st = route.stations[i];
+          return { idx: i, name: st.name, distanceM: Math.max(0, d * 3.2), isExpansion: Boolean(st.isExpansion) };
+        }
+      }
+      const last = route.stations[route.stations.length - 1];
+      return { idx: route.stations.length - 1, name: last.name, distanceM: 0, isExpansion: Boolean(last.isExpansion) };
+    } else {
+      for (let i = this.track.stationDistances.length - 1; i >= 0; i--) {
+        const d = this.s - this.track.stationDistances[i];
+        if (d > -10) {
+          const st = route.stations[i];
+          return { idx: i, name: st.name, distanceM: Math.max(0, d * 3.2), isExpansion: Boolean(st.isExpansion) };
+        }
+      }
+      const first = route.stations[0];
+      return { idx: 0, name: first.name, distanceM: 0, isExpansion: Boolean(first.isExpansion) };
+    }
+  }
+
+  private recordStationStop(stIdx: number): void {
+    if (!this.track || this.visitedStationIndices.has(stIdx)) return;
+    this.visitedStationIndices.add(stIdx);
+    const err = Math.abs(this.s - this.track.stationDistances[stIdx]);
+    this.stopErrorsMeters.push(err);
+    const bonus = err < 3 ? 150 : err < 7 ? 100 : err < 13 ? 60 : 25;
+    this.score += bonus;
+
+    // Dynamic passenger turnover
+    const rush = isRushHour(this.timeHour) ? 1 : 0.45;
+    const boarding = Math.round((28 + Math.random() * 44) * rush);
+    const alighting = Math.round(this.passengersOnBoard * (0.2 + Math.random() * 0.25));
+    this.passengersOnBoard = THREE.MathUtils.clamp(this.passengersOnBoard - alighting + boarding, 24, this.train?.spec.capacityNormal || 600);
+
+    const route = ROUTES[this.config.routeId];
+    const stName = route.stations[stIdx].name;
+    this.showAlert(
+      `Tiba di ${stName} · Deviasi henti ${err.toFixed(1)} m (+${bonus} poin)`,
+      err < 5 ? 'success' : 'info',
+      3.8,
+    );
+
+    if (this.autoAnnouncementEnabled) {
+      this.audio.playChimeAndAnnounce(`Tiba di Stasiun ${stName}. Pintu akan dibuka.`);
+    }
+
+    // Check terminus mission complete
+    const targetTerminus = this.direction === 'forward' ? route.stations.length - 1 : 0;
+    if (stIdx === targetTerminus) {
+      this.isTerminusReached = true;
+      if (!this.missionEnded && GAME_MODES[this.config.modeId].isScored) {
+        this.missionEnded = true;
+        setTimeout(() => this.finishTrip(), 1400);
+      }
+    }
+  }
+
+  public finishTrip(): void {
+    const route = ROUTES[this.config.routeId];
+    const spec = TRAIN_SPECS[this.config.trainId];
+    const mode = GAME_MODES[this.config.modeId];
+    const avgErr =
+      this.stopErrorsMeters.length > 0
+        ? this.stopErrorsMeters.reduce((a, b) => a + b, 0) / this.stopErrorsMeters.length
+        : 2.5;
+    const finalScore = Math.max(100, Math.round(this.score + this.comfortRating * 3 - this.overspeedEvents * 45));
+    const grade: MissionResult['grade'] =
+      finalScore >= 1850 ? 'A+' : finalScore >= 1450 ? 'A' : finalScore >= 1100 ? 'B' : finalScore >= 750 ? 'C' : 'D';
+    let badgeUnlocked: string | undefined;
+    if (this.overspeedEvents === 0 && this.stopErrorsMeters.length >= 2) badgeUnlocked = 'Disiplin Kecepatan';
+    else if (this.weather === 'hujan') badgeUnlocked = 'Navigator Hujan Jakarta';
+    else if (this.timeHour >= 19 || this.timeHour < 5) badgeUnlocked = 'Pengemudi Malam Ibu Kota';
+
+    this.callbacks.onMissionComplete({
+      score: finalScore,
+      grade,
+      routeName: route.shortName,
+      trainName: spec.name,
+      modeName: mode.name,
+      stopsCompleted: Math.max(1, this.visitedStationIndices.size - 1),
+      avgStopErrorMeters: Number(avgErr.toFixed(1)),
+      overspeedEvents: this.overspeedEvents,
+      emergencyBrakeCount: this.emergencyBrakeCount,
+      comfortRating: Math.round(this.comfortRating),
+      distanceKm: Number((this.distanceTraveledM * 0.0032).toFixed(2)),
+      durationSeconds: Math.round(this.tripElapsedSeconds),
+      badgeUnlocked,
+    });
+  }
+
+  private startLoop(): void {
+    const tick = (nowMs: number) => {
+      if (this.disposed) return;
+      const rawDt = (nowMs - this.lastTimeMs) / 1000;
+      this.lastTimeMs = nowMs;
+      const dt = Math.min(0.05, Math.max(0.001, rawDt));
+
+      this.stepSimulation(dt);
+      this.renderer.render(this.scene, this.camera);
+
+      if (this.isSoftwareGl) {
+        this.afterDraw(() => tick(performance.now()));
+      } else {
+        this.frameId = requestAnimationFrame(tick);
+      }
+    };
+    this.frameId = requestAnimationFrame(tick);
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (!gl || !gl.fenceSync) {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) return;
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 6);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 6);
+  }
+
+  private stepSimulation(dt: number): void {
+    if (!this.track || !this.train || !this.stations || !this.city || !this.npcs) return;
+
+    const speedLimitKmh = this.track.getSpeedLimitAt(this.s);
+    const rainFactorTarget = this.weather === 'hujan' ? 1 : 0;
+
+    // Gentle living city showcase while on Main Menu
+    if (this.activeMode === 'menu') {
+      this.s += 11.5 * dt;
+      if (this.s > this.track.totalLength - 140) this.s = 120;
+      this.wheelRotation += (11.5 * dt) / 0.42;
+      this.placeTrainCars(dt);
+      this.track.updateSignals(this.s, 'forward');
+
+      const focus = this.train.cars[0].position;
+      const { nightFactor, rainFactor } = this.envRig.update(
+        dt,
+        this.timeHour,
+        this.weather,
+        focus,
+        GRAPHICS_PRESETS[this.graphicsQuality].rainParticles,
+      );
+      this.city.setNightFactor(nightFactor);
+      this.city.setWetness(rainFactor);
+      this.stations.setNightFactor(nightFactor);
+      this.city.updateTraffic(dt, 0.65, nightFactor, rainFactor, GRAPHICS_PRESETS[this.graphicsQuality].trafficDensity);
+      this.npcs.update(dt, -1, false, 0.65, GRAPHICS_PRESETS[this.graphicsQuality].npcDensity);
+
+      // Orbit cinematic camera around front car on menu
+      this.freeOrbitYaw += dt * 0.14;
+      this.camDesiredMenuLook();
+      return;
+    }
+
+    if (this.activeMode === 'paused') {
+      return;
+    }
+
+    // ACTIVE PLAYING SIMULATION
+    this.tripElapsedSeconds += dt;
+    this.timeHour = (this.timeHour + dt * 0.008) % 24; // Gentle real-time clock progression
+
+    if (this.activeAlertTimeout > 0) {
+      this.activeAlertTimeout -= dt;
+      if (this.activeAlertTimeout <= 0) this.activeAlert = null;
+    }
+
+    // Door animation + Platform Screen Doors sync
+    const stIdx = this.findCurrentStationZone();
+    if (this.doorState === 'opening') {
+      this.doorProgress = Math.min(1, this.doorProgress + dt * 0.72);
+      if (this.doorProgress >= 1) this.doorState = 'open';
+    } else if (this.doorState === 'closing') {
+      this.doorProgress = Math.max(0, this.doorProgress - dt * 0.78);
+      if (this.doorProgress <= 0) this.doorState = 'closed';
+    }
+    this.train.doors.forEach((d) => {
+      const slide = this.doorProgress * 0.56;
+      d.left.position.z = d.baseLeftZ - slide;
+      d.right.position.z = d.baseRightZ + slide;
+    });
+    if (stIdx >= 0) {
+      this.stations.setStationDoorProgress(stIdx, this.doorProgress);
+    }
+
+    // ATO / GoA3 Automatic Driving Mode
+    const nextInfo = this.getNextStationInfo();
+    if (this.drivingMode === 'ato' && !this.emergencyBrake) {
+      const rawDistToNext = this.direction === 'forward'
+        ? this.track.stationDistances[nextInfo.idx] - this.s
+        : this.s - this.track.stationDistances[nextInfo.idx];
+      if (this.doorState !== 'closed') {
+        this.notch = -2;
+        this.atoDwellTimer += dt;
+        if (this.atoDwellTimer > 4.5) {
+          this.atoDwellTimer = 0;
+          this.closeDoors();
+        }
+      } else if (stIdx === nextInfo.idx && Math.abs(rawDistToNext) < 2.2 && !this.visitedStationIndices.has(stIdx)) {
+        this.speedMs = 0;
+        this.notch = -2;
+        this.atoDwellTimer = 0;
+        this.openDoors();
+      } else {
+        // Compute target braking curve
+        const targetKmh = Math.min(
+          speedLimitKmh - 2,
+          rawDistToNext < 95 ? Math.max(8, Math.sqrt(Math.max(0, rawDistToNext) * 18)) : speedLimitKmh - 2,
+        );
+        const curKmh = this.speedMs * 3.6;
+        if (curKmh < targetKmh - 3) this.notch = 3;
+        else if (curKmh > targetKmh + 2.5) this.notch = -2;
+        else this.notch = 0;
+      }
+    }
+
+    // Train Physics (inertia, traction, wet-rail brake reduction, gradient force, door interlock)
+    const spec = this.train.spec;
+    const gradPct = this.track.getGradientAt(this.s) * (this.direction === 'forward' ? 1 : -1);
+    const gripFactor = 1 - rainFactorTarget * 0.24; // Longer braking distance in rain!
+    let accel = 0;
+
+    if (this.emergencyBrake) {
+      accel = -spec.emergencyBrakeMs2 * gripFactor;
+    } else if (this.doorState !== 'closed') {
+      // Interlock prevents traction while doors are open
+      accel = this.speedMs > 0 ? -spec.serviceBrakeMs2 : 0;
+    } else if (this.notch > 0) {
+      accel = (this.notch / 4) * spec.maxAccelMs2;
+    } else if (this.notch < 0) {
+      accel = (this.notch / 4) * spec.serviceBrakeMs2 * gripFactor;
+    } else {
+      // Natural aerodynamic & rolling drag
+      accel = -0.055 - this.speedMs * 0.008;
+    }
+
+    // Slope gravity component
+    accel -= (gradPct / 100) * 1.4;
+
+    this.speedMs = THREE.MathUtils.clamp(this.speedMs + accel * dt, 0, (spec.maxSpeedKmh + 10) / 3.6);
+    if (this.speedMs < 0.05 && this.notch <= 0) this.speedMs = 0;
+
+    const dirSign = this.direction === 'forward' ? 1 : -1;
+    const stepM = this.speedMs * dt;
+    this.s = THREE.MathUtils.clamp(this.s + dirSign * stepM, 18, this.track.totalLength - 18);
+    this.distanceTraveledM += stepM;
+    this.wheelRotation += (stepM * dirSign) / 0.42;
+
+    // Speed limit check & alert
+    const speedKmh = this.speedMs * 3.6;
+    if (speedKmh > this.maxSpeedRecordedKmh) this.maxSpeedRecordedKmh = speedKmh;
+    const overspeed = speedKmh > speedLimitKmh + 2.5;
+    if (overspeed) {
+      this.overspeedTimer += dt;
+      if (this.overspeedTimer > 1.2) {
+        if (Math.floor(this.overspeedTimer) > Math.floor(this.overspeedTimer - dt)) {
+          this.overspeedEvents++;
+          this.comfortRating = Math.max(20, this.comfortRating - 2.5);
+          this.audio.playAlertTone();
+          this.showAlert(`MELEBIHI BATAS KECEPATAN (${Math.round(speedKmh)} / ${speedLimitKmh} km/j)`, 'warning', 1.8);
+        }
+      }
+      // ATP automatic emergency protection if grossly speeding
+      if (speedKmh > speedLimitKmh + 16 && !this.emergencyBrake) {
+        this.toggleEmergencyBrake();
+      }
+    } else {
+      this.overspeedTimer = 0;
+    }
+
+    // Auto approach announcement ~240m calibrated before station
+    if (
+      this.autoAnnouncementEnabled &&
+      nextInfo.distanceM > 140 &&
+      nextInfo.distanceM < 250 &&
+      nextInfo.idx !== this.lastAnnouncedStation
+    ) {
+      this.lastAnnouncedStation = nextInfo.idx;
+      this.audio.playChimeAndAnnounce(`Perhatian, stasiun berikutnya adalah Stasiun ${nextInfo.name}.`);
+    }
+
+    // Update terminus auto-stop buffer guard
+    if (
+      (this.direction === 'forward' && this.s >= this.track.totalLength - 22) ||
+      (this.direction === 'reverse' && this.s <= 22)
+    ) {
+      this.speedMs = 0;
+    }
+
+    // Animate train cars, bogie wheels, wipers, driver lever & hand
+    this.placeTrainCars(dt);
+    this.train.bogieWheels.forEach((ws) => {
+      ws.rotation.x = this.wheelRotation;
+    });
+
+    const targetLeverRot = -(this.emergencyBrake ? -4.5 : this.notch) * 0.14;
+    this.train.leverPivot.rotation.x = THREE.MathUtils.damp(this.train.leverPivot.rotation.x, targetLeverRot, 10, dt);
+    this.train.driverHand.position.z = -0.18 + Math.sin(targetLeverRot) * 0.24;
+    this.train.driverHand.position.y = 0.44 + Math.cos(targetLeverRot) * 0.04;
+
+    if (this.wiperOn) {
+      this.wiperPhase += dt * 4.2;
+      const wAng = Math.sin(this.wiperPhase) * 0.72;
+      this.train.wiperLeft.rotation.z = wAng;
+      this.train.wiperRight.rotation.z = wAng;
+    } else {
+      this.train.wiperLeft.rotation.z = THREE.MathUtils.damp(this.train.wiperLeft.rotation.z, 0, 5, dt);
+      this.train.wiperRight.rotation.z = THREE.MathUtils.damp(this.train.wiperRight.rotation.z, 0, 5, dt);
+    }
+
+    // Update signals, lighting, environment, traffic, NPCs
+    const sigAspect = this.track.updateSignals(this.s, this.direction);
+    const focus = this.train.cars[0].position;
+    const preset = GRAPHICS_PRESETS[this.graphicsQuality];
+    const { nightFactor, rainFactor } = this.envRig.update(dt, this.timeHour, this.weather, focus, preset.rainParticles);
+
+    const rush = isRushHour(this.timeHour) ? 1.0 : 0.35;
+    this.city.setNightFactor(nightFactor);
+    this.city.setWetness(rainFactor);
+    this.stations.setNightFactor(nightFactor);
+    this.city.updateTraffic(dt, rush, nightFactor, rainFactor, preset.trafficDensity);
+    this.npcs.update(dt, stIdx, this.doorState === 'open' || this.doorState === 'opening', rush, preset.npcDensity);
+
+    // Train headlamps & cab interior lights
+    const beamOn = this.lightsOn ? Math.max(nightFactor * 4.5, rainFactor * 2.2) : 0;
+    this.train.headlightSpotLeft.intensity = beamOn;
+    this.train.headlightSpotRight.intensity = beamOn;
+    this.train.headlightsFront.emissiveIntensity = this.lightsOn ? 2.4 : 0.1;
+    this.train.headlightsRear.emissiveIntensity = this.lightsOn ? 1.9 : 0.1;
+    this.train.cabLight.intensity = this.cabLightOn ? 0.55 + nightFactor * 0.65 : 0.08;
+    this.train.interiorLights.emissiveIntensity = 0.7 + nightFactor * 0.9;
+
+    // Audio synthesizer update
+    this.audio.update(
+      dt,
+      speedKmh,
+      this.notch,
+      this.emergencyBrake,
+      rainFactor,
+      this.doorState === 'opening' || this.doorState === 'closing',
+      rush,
+    );
+
+    // Update camera smoothly
+    this.updateCamera(dt, speedKmh);
+
+    // Refresh cab canvas screen @ 10Hz
+    this.cabScreenTimer += dt;
+    if (this.cabScreenTimer >= 0.1) {
+      this.cabScreenTimer = 0;
+      this.train.updateCabScreen(
+        speedKmh,
+        speedLimitKmh,
+        this.notch,
+        this.doorState !== 'closed',
+        this.drivingMode === 'ato',
+        this.emergencyBrake,
+        nextInfo.name,
+      );
+    }
+
+    // Emit React telemetry @ ~10Hz
+    this.telemetryTimer += dt;
+    if (this.telemetryTimer >= 0.1) {
+      this.telemetryTimer = 0;
+      this.emitTelemetry(sigAspect);
+    }
+  }
+
+  private placeTrainCars(dt: number): void {
+    if (!this.track || !this.train) return;
+    const spec = this.train.spec;
+    const spacing = spec.carLength + spec.gap;
+    const dirSign = this.direction === 'forward' ? 1 : -1;
+
+    this.suspPhase += dt * (2.5 + this.speedMs * 0.5);
+    const speedFactor = Math.min(1, this.speedMs / 18);
+    const bobY = Math.sin(this.suspPhase * 1.9) * 0.018 * speedFactor;
+    const swayRoll = Math.sin(this.suspPhase * 0.85) * 0.008 * speedFactor;
+
+    for (let i = 0; i < this.train.cars.length; i++) {
+      const carS = this.s - dirSign * i * spacing;
+      this.track.getPointAndFrame(carS, this.trackLine, this._pos, this._tan, this._right);
+      const car = this.train.cars[i];
+      car.position.set(this._pos.x, this._pos.y + bobY * (i === 0 ? 1 : 0.7), this._pos.z);
+      this._lookTarget.set(
+        this._pos.x + this._tan.x * dirSign,
+        this._pos.y + this._tan.y * dirSign + bobY * 0.6,
+        this._pos.z + this._tan.z * dirSign,
+      );
+      car.lookAt(this._lookTarget);
+      car.rotateZ(swayRoll);
+    }
+  }
+
+  private camDesiredMenuLook(): void {
+    if (!this.train) return;
+    const lead = this.train.cars[0];
+    this._camDesiredPos.set(
+      lead.position.x + Math.cos(this.freeOrbitYaw) * 26,
+      lead.position.y + 8.5,
+      lead.position.z + Math.sin(this.freeOrbitYaw) * 26,
+    );
+    this._camDesiredLook.set(lead.position.x, lead.position.y + 2.1, lead.position.z);
+    this.camera.position.lerp(this._camDesiredPos, 0.06);
+    this.camera.lookAt(this._camDesiredLook);
+  }
+
+  private snapCameraImmediate(): void {
+    if (!this.train) return;
+    const lead = this.train.cars[0];
+    this._camDesiredPos.set(0, 2.55, lead.position.z);
+    this.camera.position.copy(lead.position).add(new THREE.Vector3(18, 9, 20));
+    this.camera.lookAt(lead.position);
+  }
+
+  private updateCamera(dt: number, speedKmh: number): void {
+    if (!this.train) return;
+    const lead = this.train.cars[0];
+    const rear = this.train.cars[this.train.cars.length - 1];
+    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(lead.quaternion).normalize();
+    const right = new THREE.Vector3().crossVectors(forward, this._up).normalize();
+
+    // Subtle FOV widening with speed
+    const targetFov = this.cameraMode === 'driver' ? 62 + (speedKmh / 80) * 6 : 60 + (speedKmh / 80) * 4;
+    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
+    this.camera.updateProjectionMatrix();
+
+    const halfL = this.train.spec.carLength / 2;
+    if (this.cameraMode === 'driver') {
+      this._camDesiredPos.copy(lead.position).addScaledVector(forward, halfL - 1.95).addScaledVector(this._up, 2.58);
+      this._camDesiredLook
+        .copy(this._camDesiredPos)
+        .addScaledVector(forward, 26)
+        .addScaledVector(right, Math.sin(this.camYaw) * 14)
+        .addScaledVector(this._up, -1.6 + Math.sin(this.camPitch) * 10);
+      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-18 * dt));
+      this.camera.lookAt(this._camDesiredLook);
+    } else if (this.cameraMode === 'front') {
+      this._camDesiredPos.copy(lead.position).addScaledVector(forward, halfL + 2.4).addScaledVector(this._up, 2.2);
+      this._camDesiredLook.copy(this._camDesiredPos).addScaledVector(forward, 30).addScaledVector(this._up, -0.5);
+      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-16 * dt));
+      this.camera.lookAt(this._camDesiredLook);
+    } else if (this.cameraMode === 'rear') {
+      this._camDesiredPos.copy(rear.position).addScaledVector(forward, -12).addScaledVector(this._up, 4.4);
+      this._camDesiredLook.copy(lead.position).addScaledVector(this._up, 2.2);
+      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-10 * dt));
+      this.camera.lookAt(this._camDesiredLook);
+    } else if (this.cameraMode === 'side') {
+      this._camDesiredPos.copy(lead.position).addScaledVector(right, 15.5).addScaledVector(this._up, 3.8).addScaledVector(forward, 4);
+      this._camDesiredLook.copy(lead.position).addScaledVector(this._up, 2.0);
+      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-8 * dt));
+      this.camera.lookAt(this._camDesiredLook);
+    } else if (this.cameraMode === 'passenger') {
+      const mid = this.train.cars[Math.min(1, this.train.cars.length - 1)];
+      this._camDesiredPos.copy(mid.position).addScaledVector(right, -0.68).addScaledVector(this._up, 2.25);
+      this._camDesiredLook
+        .copy(this._camDesiredPos)
+        .addScaledVector(right, 16)
+        .addScaledVector(forward, 6 + Math.sin(this.camYaw) * 14);
+      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-14 * dt));
+      this.camera.lookAt(this._camDesiredLook);
+    } else if (this.cameraMode === 'interior') {
+      const mid = this.train.cars[0];
+      this._camDesiredPos.copy(mid.position).addScaledVector(forward, -4.6).addScaledVector(this._up, 2.45);
+      this._camDesiredLook.copy(mid.position).addScaledVector(forward, 10).addScaledVector(this._up, 1.9);
+      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-14 * dt));
+      this.camera.lookAt(this._camDesiredLook);
+    } else if (this.cameraMode === 'third_person') {
+      this._camDesiredPos
+        .copy(lead.position)
+        .addScaledVector(forward, -22)
+        .addScaledVector(right, Math.sin(this.freeOrbitYaw) * 12)
+        .addScaledVector(this._up, 8.2 + Math.sin(this.freeOrbitPitch) * 6);
+      this._camDesiredLook.copy(lead.position).addScaledVector(forward, 8).addScaledVector(this._up, 1.8);
+      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-7 * dt));
+      this.camera.lookAt(this._camDesiredLook);
+    } else {
+      // Free orbit camera around train
+      const hDist = Math.cos(this.freeOrbitPitch) * this.freeOrbitDist;
+      this._camDesiredPos.set(
+        lead.position.x + Math.sin(this.freeOrbitYaw) * hDist,
+        lead.position.y + 2.5 + Math.sin(this.freeOrbitPitch) * this.freeOrbitDist,
+        lead.position.z + Math.cos(this.freeOrbitYaw) * hDist,
+      );
+      this._camDesiredLook.copy(lead.position).addScaledVector(this._up, 2.0);
+      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-9 * dt));
+      this.camera.lookAt(this._camDesiredLook);
+    }
+
+    // Spatial 4D acoustic muffling & exterior stereo panning
+    const insideCabin =
+      this.cameraMode === 'driver' || this.cameraMode === 'passenger' || this.cameraMode === 'interior';
+    let pan = 0;
+    if (!insideCabin) {
+      const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+      const toTrain = new THREE.Vector3().subVectors(lead.position, this.camera.position);
+      if (toTrain.lengthSq() > 0.01) {
+        toTrain.normalize();
+        pan = camRight.dot(toTrain);
+      }
+    }
+    this.audio.setAcousticMode(insideCabin, pan);
+  }
+
+  private emitTelemetry(sigAspect?: 'green' | 'yellow' | 'red'): void {
+    const route = ROUTES[this.config.routeId];
+    const nextInfo = this.getNextStationInfo();
+    const stIdx = this.findCurrentStationZone();
+    const speedLimitKmh = this.track ? this.track.getSpeedLimitAt(this.s) : 60;
+    const speedKmh = this.speedMs * 3.6;
+    const alignM =
+      stIdx >= 0 && this.track ? this.s - this.track.stationDistances[stIdx] : 0;
+
+    const snap: TelemetrySnapshot = {
+      speedKmh,
+      speedLimitKmh,
+      overspeed: speedKmh > speedLimitKmh + 2.5,
+      overspeedTimer: this.overspeedTimer,
+      notch: this.notch,
+      emergencyBrake: this.emergencyBrake,
+      doorState: this.doorState,
+      doorProgress: this.doorProgress,
+      doorsInterlocked: this.doorState !== 'closed',
+      lightsOn: this.lightsOn,
+      cabLightOn: this.cabLightOn,
+      wiperOn: this.wiperOn,
+      drivingMode: this.drivingMode,
+      signalAspect: sigAspect || 'green',
+      currentStationName: stIdx >= 0 ? route.stations[stIdx].name : '',
+      nextStationName: nextInfo.name,
+      nextStationIsExpansion: nextInfo.isExpansion,
+      atStationIndex: stIdx,
+      stationAlignmentMeters: alignM,
+      distanceToNextMeters: Math.round(nextInfo.distanceM),
+      direction: this.direction,
+      trackLine: this.trackLine,
+      canSwitchTrack:
+        stIdx === 0 || stIdx === route.stations.length - 1,
+      timeHour: this.timeHour,
+      formattedTime: formatClock(this.timeHour),
+      weather: this.weather,
+      rushHour: isRushHour(this.timeHour),
+      passengersOnBoard: this.passengersOnBoard,
+      stopsCompleted: Math.max(0, this.visitedStationIndices.size - 1),
+      totalStopsTarget: route.stations.length - 1,
+      score: Math.round(this.score),
+      comfortRating: Math.round(this.comfortRating),
+      punctualitySeconds: 0,
+      cameraMode: this.cameraMode,
+      gradientPercent: this.track ? this.track.getGradientAt(this.s) : 0,
+      curveRadiusHint: speedLimitKmh <= 50 ? 'Tikungan Tajam' : speedLimitKmh <= 65 ? 'Tikungan Sedang' : 'Jalur Lurus',
+      activeAlert: this.activeAlert,
+      activeAlertLevel: this.activeAlertLevel,
+      isTerminusReached: this.isTerminusReached,
+      tripElapsedSeconds: this.tripElapsedSeconds,
+      distanceTraveledKm: this.distanceTraveledM * 0.0032,
+      maxSpeedRecordedKmh: Math.round(this.maxSpeedRecordedKmh),
+      stopErrorsMeters: [...this.stopErrorsMeters],
+      overspeedEvents: this.overspeedEvents,
+      emergencyBrakeCount: this.emergencyBrakeCount,
+    };
+    this.callbacks.onTelemetry(snap);
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    if (this.activeMode !== 'playing') return;
+    if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') this.stepNotch(1);
+    else if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') this.stepNotch(-1);
+    else if (e.key === ' ') {
+      e.preventDefault();
+      this.toggleEmergencyBrake();
+    } else if (e.key === 'o' || e.key === 'O' || e.key === 'd' || e.key === 'D') this.toggleDoors();
+    else if (e.key === 'l' || e.key === 'L') this.toggleLights();
+    else if (e.key === 'k' || e.key === 'K' || e.key === 'h' || e.key === 'H') {
+      if (e.key === 'k' || e.key === 'K') this.playHorn();
+    } else if (e.key === 'c' || e.key === 'C') this.cycleCamera();
+    else if (e.key === 'a' || e.key === 'A') this.toggleDrivingMode();
+    else if (e.key === 'p' || e.key === 'P') this.triggerAnnouncement();
+    else if (e.key === 't' || e.key === 'T') this.switchTrackAndReverse();
+    else if (e.key >= '1' && e.key <= '8') {
+      const order: CameraMode[] = ['driver', 'third_person', 'front', 'rear', 'side', 'passenger', 'interior', 'free'];
+      this.setCameraMode(order[Number(e.key) - 1]);
+    }
+  }
+
+  private handlePointerDown(e: PointerEvent): void {
+    this.audio.unlock();
+    this.dragActive = true;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+
+    // Interactive 3D cab raycasting!
+    if (this.activeMode === 'playing' && this.cameraMode === 'driver' && this.train) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+      const hits = this.raycaster.intersectObjects(this.train.interactiveMeshes, false);
+      if (hits.length > 0) {
+        const action = hits[0].object.userData.action as string | undefined;
+        if (action === 'emergency_brake') this.toggleEmergencyBrake();
+        else if (action === 'door_open') this.openDoors();
+        else if (action === 'door_close') this.closeDoors();
+        else if (action === 'horn') this.playHorn();
+        else if (action === 'toggle_throttle_step') this.stepNotch(1);
+      }
+    }
+  }
+
+  private handlePointerMove(e: PointerEvent): void {
+    if (!this.dragActive || this.activeMode !== 'playing') return;
+    const dx = (e.clientX - this.lastPointerX) * 0.005 * this.cameraSensitivity * (this.invertCameraDrag ? -1 : 1);
+    const dy = (e.clientY - this.lastPointerY) * 0.005 * this.cameraSensitivity * (this.invertCameraDrag ? -1 : 1);
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+
+    if (this.cameraMode === 'free' || this.cameraMode === 'third_person') {
+      this.freeOrbitYaw -= dx;
+      this.freeOrbitPitch = THREE.MathUtils.clamp(this.freeOrbitPitch + dy, 0.08, 1.25);
+    } else {
+      this.camYaw = THREE.MathUtils.clamp(this.camYaw - dx, -1.0, 1.0);
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch - dy, -0.5, 0.5);
+    }
+  }
+
+  private handleResize(): void {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    this.resizeObserver.disconnect();
+    window.removeEventListener('keydown', this.keyDownHandler);
+    this.renderer.domElement.removeEventListener('pointerdown', this.pointerDownHandler);
+    window.removeEventListener('pointermove', this.pointerMoveHandler);
+    window.removeEventListener('pointerup', this.pointerUpHandler);
+    this.renderer.domElement.removeEventListener('wheel', this.wheelHandler);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.contextLostHandler);
+    this.clearWorld();
+    this.envRig.dispose();
+    this.textures.dispose();
+    this.audio.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentElement === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}
