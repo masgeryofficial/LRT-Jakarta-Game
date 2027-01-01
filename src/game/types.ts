@@ -212,6 +212,13 @@ export interface TelemetrySnapshot {
   trackLine: 'A' | 'B';
   canSwitchTrack: boolean;
   canReverseDirection: boolean;
+  inSwitchZone: boolean;
+  canToggleSwitch: boolean;
+  switchPosition: 'normal' | 'reversed';
+  switchAutoActive: boolean;
+  switchLimitKmh: number;
+  activeSwitchLabel: string;
+  switchProgress: number;
   timeHour: number;
   formattedTime: string;
   weather: WeatherType;

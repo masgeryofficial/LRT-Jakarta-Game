@@ -18,7 +18,7 @@ import { ROUTES, TRAIN_SPECS } from './data/routes';
 import { GAME_MODES } from './data/modes';
 import { LrtAudioEngine } from './audio';
 import { ProceduralTexturePack, createProceduralTexturePack, setTextureAnisotropy } from './textures';
-import { BuiltTrack, buildRouteTrack } from './trackBuilder';
+import { ActiveCrossoverTraversal, BuiltTrack, SWITCH_SPEED_LIMIT_KMH, buildRouteTrack } from './trackBuilder';
 import { BuiltTrain, buildTrain } from './trainBuilder';
 import { BuiltStationsBundle, buildAllStations } from './stationBuilder';
 import { BuiltCity, buildJakartaCity } from './cityBuilder';
@@ -77,6 +77,16 @@ export class LrtSimulatorEngine {
   private drivingMode: DrivingMode = 'manual';
   private direction: RouteDirection = 'forward';
   private trackLine: 'A' | 'B' = 'A';
+  private activeTraversal: ActiveCrossoverTraversal | null = null;
+  private autoSwitchState: {
+    phase: 'out_across' | 'pause_reverse' | 'return_platform';
+    zoneIndex: number;
+    fromTrack: 'A' | 'B';
+    targetTrack: 'A' | 'B';
+    switchOutDir: 1 | -1;
+    stationIndex: number;
+    pauseTimer: number;
+  } | null = null;
   private doorState: DoorState = 'closed';
   private doorProgress = 0;
   private lightsOn = true;
@@ -219,7 +229,7 @@ export class LrtSimulatorEngine {
     this.camera = new THREE.PerspectiveCamera(
       62,
       (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight),
-      0.2,
+      0.42,
       preset.drawDistance,
     );
 
@@ -227,9 +237,6 @@ export class LrtSimulatorEngine {
     this.envRig = createEnvironmentRig(this.scene, this.isSoftwareGl);
     this.scene.add(this.envRig.group);
     this.audio = new LrtAudioEngine();
-    this.audio.setAnnouncementErrorHandler((msg) => {
-      this.showAlert(`Pengumuman suara: ${msg}`, 'warning', 4.0);
-    });
 
     // Load initial live 3D showcase world
     this.buildWorld(initialConfig);
@@ -365,6 +372,8 @@ export class LrtSimulatorEngine {
     this.s = this.track.stationDistances[clampedIdx];
     this.direction = cfg.direction;
     this.trackLine = cfg.direction === 'forward' ? 'A' : 'B';
+    this.activeTraversal = null;
+    this.autoSwitchState = null;
 
     // Position oncoming AI train naturally ahead on the opposite parallel track (zero teleporting!)
     const dirSignInit = cfg.direction === 'forward' ? 1 : -1;
@@ -458,6 +467,7 @@ export class LrtSimulatorEngine {
     const p = GRAPHICS_PRESETS[quality];
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && p.shadows;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, p.pixelRatioCap));
+    this.camera.near = 0.42;
     this.camera.far = p.drawDistance;
     this.camera.updateProjectionMatrix();
   }
@@ -523,6 +533,10 @@ export class LrtSimulatorEngine {
     this.emergencyBrake = !this.emergencyBrake;
     if (this.emergencyBrake) {
       this.notch = -4;
+      if (this.autoSwitchState) {
+        this.autoSwitchState = null;
+        this.showAlert('Manuver wesel otomatis dihentikan oleh Rem Darurat.', 'danger', 3.2);
+      }
       this.emergencyBrakeCount++;
       this.comfortRating = Math.max(20, this.comfortRating - 12);
       this.score = Math.max(0, this.score - 60);
@@ -684,32 +698,77 @@ export class LrtSimulatorEngine {
     this.emitTelemetry();
   }
 
-  public switchTrackAndReverse(): void {
+  public toggleSwitchPosition(): void {
     if (!this.track) return;
-    if (this.speedMs > 0.35 || this.doorState !== 'closed') {
-      this.showAlert('Hentikan kereta & tutup pintu untuk pindah jalur.', 'warning', 2.5);
+    if (this.activeTraversal || this.autoSwitchState) {
+      this.showAlert('Wesel terkunci saat rangkaian sedang melintasi jalur silang.', 'warning', 2.6);
       this.audio.playAlertTone();
       return;
     }
-    this.direction = this.direction === 'forward' ? 'reverse' : 'forward';
-    this.trackLine = this.trackLine === 'A' ? 'B' : 'A';
-    this.aiDir = this.direction === 'forward' ? 'reverse' : 'forward';
+    const nearest = this.track.getNearestSwitchZone(this.s, 155);
+    if (!nearest) {
+      this.showAlert('Dekati area wesel stasiun akhir untuk memindahkan jalur.', 'info', 2.4);
+      return;
+    }
+    const nextPos: 'normal' | 'reversed' = nearest.zone.position === 'normal' ? 'reversed' : 'normal';
+    this.track.setSwitchPosition(nearest.index, nextPos);
+    this.audio.playAlertTone();
+    this.showAlert(
+      nextPos === 'reversed'
+        ? `${nearest.zone.label}: BELOK (Batas ${SWITCH_SPEED_LIMIT_KMH} km/j)`
+        : `${nearest.zone.label}: LURUS`,
+      nextPos === 'reversed' ? 'warning' : 'success',
+      2.8,
+    );
+    this.emitTelemetry();
+  }
+
+  public switchTrackAndReverse(): void {
+    if (!this.track || !this.train) return;
+    if (this.autoSwitchState || this.activeTraversal) {
+      this.showAlert('Manuver pindah jalur sedang berlangsung.', 'info', 2.2);
+      return;
+    }
+    if (this.speedMs > 0.35 || this.doorState !== 'closed') {
+      this.showAlert('Hentikan kereta & tutup pintu untuk manuver wesel.', 'warning', 2.5);
+      this.audio.playAlertTone();
+      return;
+    }
+    if (this.emergencyBrake) {
+      this.showAlert('Lepas Rem Darurat sebelum memulai manuver wesel.', 'warning', 2.5);
+      return;
+    }
+    const nearest = this.track.getNearestSwitchZone(this.s, 145);
+    if (!nearest) {
+      this.showAlert('Manuver wesel hanya tersedia di area stasiun akhir.', 'warning', 2.8);
+      this.audio.playAlertTone();
+      return;
+    }
+    const zone = nearest.zone;
+    const switchOutDir: 1 | -1 = zone.terminusSide === 'start' ? 1 : -1;
+    const targetTrack: 'A' | 'B' = this.trackLine === 'A' ? 'B' : 'A';
+    this.track.setSwitchPosition(nearest.index, 'reversed');
+    this.activeTraversal = {
+      zoneIndex: nearest.index,
+      fromTrack: this.trackLine,
+      toTrack: targetTrack,
+      crossDir: switchOutDir,
+    };
+    this.autoSwitchState = {
+      phase: 'out_across',
+      zoneIndex: nearest.index,
+      fromTrack: this.trackLine,
+      targetTrack,
+      switchOutDir,
+      stationIndex: zone.stationIndex,
+      pauseTimer: 0,
+    };
+    this.direction = switchOutDir === 1 ? 'forward' : 'reverse';
+    this.drivingMode = 'manual';
     this.notch = 0;
     this.smoothedAccel = 0;
-    this.lastAnnouncedStation = -1;
-    this.safetyNoticeTimer = 22;
-
-    const route = ROUTES[this.config.routeId];
-    const dest = this.direction === 'forward' ? route.stations[route.stations.length - 1].shortName : route.stations[0].shortName;
-    const aiDest = this.aiDir === 'forward' ? route.stations[route.stations.length - 1].shortName : route.stations[0].shortName;
-    this.train?.setDestination(dest);
-    this.aiTrain?.setDestination(aiDest);
     this.isTerminusReached = false;
-
-    this.placeTrainCars(0);
-    this.placeAiTrainCars();
-    this.resetCamera(true);
-    this.showAlert(`Berpindah ke Jalur ${this.trackLine} menuju ${dest}.`, 'success', 3.0);
+    this.showAlert(`Manuver wesel ${zone.label} menuju Jalur ${targetTrack} (18 km/j)...`, 'info', 3.5);
     this.emitTelemetry();
   }
 
@@ -734,7 +793,7 @@ export class LrtSimulatorEngine {
     this.freeOrbitPitch = 0.35;
     this.freeOrbitDist = 28;
     this.camera.up.set(0, 1, 0);
-    if (this.cameraMode === 'front') {
+    if (this.cameraMode === 'front' || this.cameraMode === 'driver') {
       this.camBlendTimer = 0;
       this.snapCameraImmediate();
     } else {
@@ -908,7 +967,7 @@ export class LrtSimulatorEngine {
   private stepSimulation(dt: number): void {
     if (!this.track || !this.train || !this.stations || !this.city || !this.stationHumans) return;
 
-    const speedLimitKmh = this.track.getSpeedLimitAt(this.s);
+    const speedLimitKmh = this.track.getSpeedLimitAt(this.s, Boolean(this.activeTraversal));
     const rainFactorTarget = this.weather === 'hujan' ? 1 : 0;
 
     // Gentle living city showcase while on Main Menu
@@ -1010,58 +1069,175 @@ export class LrtSimulatorEngine {
 
     // Train Physics (inertia, traction, wet-rail brake reduction, gradient force, door interlock)
     const spec = this.train.spec;
-    const gradPct = this.track.getGradientAt(this.s) * (this.direction === 'forward' ? 1 : -1);
-    const gripFactor = 1 - rainFactorTarget * 0.24; // Longer braking distance in rain!
-    let accel = 0;
-
-    if (this.emergencyBrake) {
-      accel = -spec.emergencyBrakeMs2 * gripFactor;
-    } else if (this.doorState !== 'closed') {
-      // Interlock prevents traction while doors are open
-      accel = this.speedMs > 0 ? -spec.serviceBrakeMs2 : 0;
-    } else if (this.notch > 0) {
-      accel = (this.notch / 4) * spec.maxAccelMs2;
-    } else if (this.notch < 0) {
-      accel = (this.notch / 4) * spec.serviceBrakeMs2 * gripFactor;
-    } else {
-      // Natural aerodynamic & rolling drag
-      accel = -0.055 - this.speedMs * 0.008;
-    }
-
-    // Slope gravity component + jerk-limited smooth acceleration curve for realistic ride comfort
-    const targetAccel = accel - (gradPct / 100) * 1.4;
-    this.smoothedAccel = this.emergencyBrake
-      ? targetAccel
-      : THREE.MathUtils.damp(this.smoothedAccel, targetAccel, 6.5, dt);
-
-    this.speedMs = THREE.MathUtils.clamp(
-      this.speedMs + this.smoothedAccel * dt,
-      0,
-      (spec.maxSpeedKmh + 10) / 3.6,
-    );
-    if (this.speedMs < 0.05 && this.notch <= 0 && !this.emergencyBrake) this.speedMs = 0;
-    if (this.speedMs < 0.05 && this.emergencyBrake) this.speedMs = 0;
-
-    const dirSign = this.direction === 'forward' ? 1 : -1;
-    const stepM = this.speedMs * dt;
-    const halfTrainLen = this.train.spec.carCount * (this.train.spec.carLength + this.train.spec.gap) * 0.5;
+    const halfTrainLen = spec.carCount * (spec.carLength + spec.gap) * 0.5;
     const safeMinS = this.track.bufferMinS + halfTrainLen + 4;
     const safeMaxS = this.track.bufferMaxS - halfTrainLen - 4;
-    const nextS = this.s + dirSign * stepM;
-    if (nextS <= safeMinS || nextS >= safeMaxS) {
-      if (this.speedMs > 1.2 && !this.emergencyBrake) {
-        this.emergencyBrake = true;
-        this.emergencyBrakeCount++;
-        this.audio.playAlertTone();
-        this.showAlert('REM BATAS UJUNG REL (BUFFER STOP) AKTIF!', 'danger', 3.0);
+    let dirSign = this.direction === 'forward' ? 1 : -1;
+    let stepM = 0;
+
+    if (this.autoSwitchState) {
+      // Real 3-phase automatic S-curve wesel maneuver (out across switch -> pause -> return onto target platform)
+      const sw = this.autoSwitchState;
+      const zone = this.track.switchZones[sw.zoneIndex];
+      if (sw.phase === 'out_across') {
+        const targetOutS =
+          sw.switchOutDir === 1 ? zone.endS + halfTrainLen + 2.5 : zone.startS - halfTrainLen - 2.5;
+        const distRemain = (targetOutS - this.s) * sw.switchOutDir;
+        const targetSpd = distRemain < 14 ? Math.max(1.8, distRemain * 0.36) : 5.0; // ~18 km/h through wesel
+        this.speedMs = THREE.MathUtils.damp(this.speedMs, targetSpd, 4.5, dt);
+        this.smoothedAccel = 0;
+        this.notch = 1;
+        stepM = this.speedMs * dt;
+        this.s = THREE.MathUtils.clamp(this.s + sw.switchOutDir * stepM, safeMinS, safeMaxS);
+        if (distRemain <= 0.45) {
+          this.s = targetOutS;
+          this.speedMs = 0;
+          this.notch = 0;
+          this.trackLine = sw.targetTrack;
+          this.activeTraversal = null;
+          this.track.setSwitchPosition(sw.zoneIndex, 'normal');
+          sw.phase = 'pause_reverse';
+          sw.pauseTimer = 0.85;
+          this.showAlert(`Melintasi wesel selesai — kembali ke peron Jalur ${this.trackLine}.`, 'info', 2.4);
+        }
+        dirSign = sw.switchOutDir;
+      } else if (sw.phase === 'pause_reverse') {
+        this.speedMs = 0;
+        this.notch = -1;
+        sw.pauseTimer -= dt;
+        if (sw.pauseTimer <= 0) {
+          sw.phase = 'return_platform';
+        }
+      } else {
+        const platS = this.track.stationDistances[sw.stationIndex];
+        const moveSign: 1 | -1 = sw.switchOutDir === 1 ? -1 : 1;
+        const distRemain = (platS - this.s) * moveSign;
+        const targetSpd = distRemain < 18 ? Math.max(1.5, distRemain * 0.34) : 5.8; // ~21 km/h back into platform
+        this.speedMs = THREE.MathUtils.damp(this.speedMs, targetSpd, 4.5, dt);
+        this.smoothedAccel = 0;
+        this.notch = -1;
+        stepM = this.speedMs * dt;
+        this.s += moveSign * stepM;
+        if (distRemain <= 0.25) {
+          this.s = platS;
+          this.speedMs = 0;
+          this.notch = 0;
+          this.direction = sw.switchOutDir === 1 ? 'forward' : 'reverse';
+          this.aiDir = this.direction === 'forward' ? 'reverse' : 'forward';
+          this.lastAnnouncedStation = -1;
+          this.safetyNoticeTimer = 22;
+          this.isTerminusReached = false;
+          const routeNow = ROUTES[this.config.routeId];
+          const destNow =
+            this.direction === 'forward'
+              ? routeNow.stations[routeNow.stations.length - 1].shortName
+              : routeNow.stations[0].shortName;
+          const aiDestNow =
+            this.aiDir === 'forward'
+              ? routeNow.stations[routeNow.stations.length - 1].shortName
+              : routeNow.stations[0].shortName;
+          this.train.setDestination(destNow);
+          this.aiTrain?.setDestination(aiDestNow);
+          this.autoSwitchState = null;
+          this.showAlert(`Manuver wesel selesai! Siap di Jalur ${this.trackLine} menuju ${destNow}.`, 'success', 3.4);
+          this.emitTelemetry();
+        }
+        dirSign = moveSign;
       }
-      this.s = THREE.MathUtils.clamp(nextS, safeMinS, safeMaxS);
-      this.speedMs = 0;
+      this.distanceTraveledM += stepM;
+      this.wheelRotation += (stepM * dirSign) / 0.42;
     } else {
-      this.s = nextS;
+      const gradPct = this.track.getGradientAt(this.s) * (this.direction === 'forward' ? 1 : -1);
+      const gripFactor = 1 - rainFactorTarget * 0.24; // Longer braking distance in rain!
+      let accel = 0;
+
+      if (this.emergencyBrake) {
+        accel = -spec.emergencyBrakeMs2 * gripFactor;
+      } else if (this.doorState !== 'closed') {
+        // Interlock prevents traction while doors are open
+        accel = this.speedMs > 0 ? -spec.serviceBrakeMs2 : 0;
+      } else if (this.notch > 0) {
+        accel = (this.notch / 4) * spec.maxAccelMs2;
+      } else if (this.notch < 0) {
+        accel = (this.notch / 4) * spec.serviceBrakeMs2 * gripFactor;
+      } else {
+        // Natural aerodynamic & rolling drag
+        accel = -0.055 - this.speedMs * 0.008;
+      }
+
+      // Slope gravity component + jerk-limited smooth acceleration curve for realistic ride comfort
+      const targetAccel = accel - (gradPct / 100) * 1.4;
+      this.smoothedAccel = this.emergencyBrake
+        ? targetAccel
+        : THREE.MathUtils.damp(this.smoothedAccel, targetAccel, 6.5, dt);
+
+      this.speedMs = THREE.MathUtils.clamp(
+        this.speedMs + this.smoothedAccel * dt,
+        0,
+        (spec.maxSpeedKmh + 10) / 3.6,
+      );
+      if (this.speedMs < 0.05 && this.notch <= 0 && !this.emergencyBrake) this.speedMs = 0;
+      if (this.speedMs < 0.05 && this.emergencyBrake) this.speedMs = 0;
+
+      stepM = this.speedMs * dt;
+      const nextS = this.s + dirSign * stepM;
+      if (nextS <= safeMinS || nextS >= safeMaxS) {
+        if (this.speedMs > 1.2 && !this.emergencyBrake) {
+          this.emergencyBrake = true;
+          this.emergencyBrakeCount++;
+          this.audio.playAlertTone();
+          this.showAlert('REM BATAS UJUNG REL (BUFFER STOP) AKTIF!', 'danger', 3.0);
+        }
+        this.s = THREE.MathUtils.clamp(nextS, safeMinS, safeMaxS);
+        this.speedMs = 0;
+      } else {
+        this.s = nextS;
+      }
+      this.distanceTraveledM += stepM;
+      this.wheelRotation += (stepM * dirSign) / 0.42;
+
+      // Manual wesel (S-curve crossover) entry/commit/exit detection
+      if (!this.activeTraversal) {
+        const nearest = this.track.getNearestSwitchZone(this.s, 95);
+        if (nearest && nearest.zone.position === 'reversed') {
+          const leadS = this.s + dirSign * halfTrainLen;
+          if (dirSign === 1 && leadS >= nearest.zone.startS - 0.5 && leadS <= nearest.zone.endS) {
+            this.activeTraversal = {
+              zoneIndex: nearest.index,
+              fromTrack: this.trackLine,
+              toTrack: this.trackLine === 'A' ? 'B' : 'A',
+              crossDir: 1,
+            };
+          } else if (dirSign === -1 && leadS <= nearest.zone.endS + 0.5 && leadS >= nearest.zone.startS) {
+            this.activeTraversal = {
+              zoneIndex: nearest.index,
+              fromTrack: this.trackLine,
+              toTrack: this.trackLine === 'A' ? 'B' : 'A',
+              crossDir: -1,
+            };
+          }
+        }
+      } else {
+        const z = this.track.switchZones[this.activeTraversal.zoneIndex];
+        if (this.activeTraversal.crossDir === 1) {
+          if (this.s - halfTrainLen > z.endS + 0.25) {
+            this.trackLine = this.activeTraversal.toTrack;
+            this.activeTraversal = null;
+            this.showAlert(`Pindah jalur selesai di Jalur ${this.trackLine}.`, 'success', 2.6);
+          } else if (this.s + halfTrainLen < z.startS - 0.6) {
+            this.activeTraversal = null;
+          }
+        } else {
+          if (this.s + halfTrainLen < z.startS - 0.25) {
+            this.trackLine = this.activeTraversal.toTrack;
+            this.activeTraversal = null;
+            this.showAlert(`Pindah jalur selesai di Jalur ${this.trackLine}.`, 'success', 2.6);
+          } else if (this.s - halfTrainLen > z.endS + 0.6) {
+            this.activeTraversal = null;
+          }
+        }
+      }
     }
-    this.distanceTraveledM += stepM;
-    this.wheelRotation += (stepM * dirSign) / 0.42;
 
     // Strict ATP Speed limit check & auto-braking
     const speedKmh = this.speedMs * 3.6;
@@ -1263,14 +1439,16 @@ export class LrtSimulatorEngine {
     const dirSign = this.direction === 'forward' ? 1 : -1;
 
     this.suspPhase += dt * (2.5 + this.speedMs * 0.5);
-    const speedFactor = Math.min(1, this.speedMs / 18);
+    // Keep cab & front cameras completely vibration-free; subtle suspension sway only on external views
+    const steadyView = this.cameraMode === 'driver' || this.cameraMode === 'front';
+    const speedFactor = steadyView ? 0 : Math.min(1, this.speedMs / 18);
     const bobY = Math.sin(this.suspPhase * 1.9) * 0.018 * speedFactor;
     const swayRoll = Math.sin(this.suspPhase * 0.85) * 0.008 * speedFactor;
 
     for (let i = 0; i < this.train.cars.length; i++) {
-      // Center full trainset symmetrically at this.s so ALL doors align mathematically with station PSDs!
+      // Center full trainset symmetrically at this.s and follow S-curve wesel cleanly!
       const carS = this.s + dirSign * (centerBias - i * spacing);
-      this.track.getPointAndFrame(carS, this.trackLine, this._pos, this._tan, this._right);
+      this.track.getPointAndFrameWithSwitch(carS, this.trackLine, this.activeTraversal, this._pos, this._tan, this._right);
       const car = this.train.cars[i];
       car.position.set(this._pos.x, this._pos.y + bobY * (i === 0 ? 1 : 0.7), this._pos.z);
       this._lookTarget.set(
@@ -1279,7 +1457,7 @@ export class LrtSimulatorEngine {
         this._pos.z + this._tan.z * dirSign,
       );
       car.lookAt(this._lookTarget);
-      car.rotateZ(swayRoll);
+      if (swayRoll !== 0) car.rotateZ(swayRoll);
     }
   }
 
@@ -1396,29 +1574,35 @@ export class LrtSimulatorEngine {
     const pitchSin = Math.sin(this.camPitch);
 
     if (this.cameraMode === 'driver') {
-      this._camDesiredPos
-        .copy(lead.position)
-        .addScaledVector(this._camForward, halfL - 1.42)
-        .addScaledVector(this._up, 2.58);
+      // Rock-solid seated driver camera locked directly to rail spline frame (zero shake, lag, or hood clipping)
+      const spec = this.train.spec;
+      const dirSign = this.direction === 'forward' ? 1 : -1;
+      const centerBias = ((spec.carCount - 1) * (spec.carLength + spec.gap)) / 2;
+      const eyeS = this.s + dirSign * (centerBias + halfL - 1.47);
+      const lookS = eyeS + dirSign * 42;
+      this.track.getPointAndFrameWithSwitch(eyeS, this.trackLine, this.activeTraversal, this._frontPos, this._frontTan, this._frontRight);
+      this._frontTan.multiplyScalar(dirSign);
+      this._frontRight.crossVectors(this._frontTan, this._up).normalize();
+      this._camDesiredPos.copy(this._frontPos).addScaledVector(this._up, 2.48);
+
+      this.track.getPointAndFrameWithSwitch(lookS, this.trackLine, this.activeTraversal, this._camDesiredLook, this._tan, this._right);
       this._camDesiredLook
-        .copy(this._camDesiredPos)
-        .addScaledVector(this._camForward, 26)
-        .addScaledVector(this._camRight, yawSin * 14)
-        .addScaledVector(this._up, -1.6 + pitchSin * 10);
+        .addScaledVector(this._up, 1.98 + pitchSin * 14)
+        .addScaledVector(this._frontRight, yawSin * 20);
     } else if (this.cameraMode === 'front') {
-      // Rock-solid rail-locked Front Camera: sampled straight from spline centerline — ZERO bobY, ZERO swayRoll, ZERO jitter!
+      // Rock-solid rail-locked Front Camera: sampled straight from spline + active wesel — ZERO jitter!
       const spec = this.train.spec;
       const dirSign = this.direction === 'forward' ? 1 : -1;
       const halfTrainLen = ((spec.carCount - 1) * (spec.carLength + spec.gap)) / 2;
       const frontS = this.s + dirSign * (halfTrainLen + halfL + 2.3);
       const lookS = frontS + dirSign * 42;
-      this.track.getPointAndFrame(frontS, this.trackLine, this._frontPos, this._frontTan, this._frontRight);
+      this.track.getPointAndFrameWithSwitch(frontS, this.trackLine, this.activeTraversal, this._frontPos, this._frontTan, this._frontRight);
       this._frontTan.multiplyScalar(dirSign);
       this._frontRight.crossVectors(this._frontTan, this._up).normalize();
       this._camDesiredPos.copy(this._frontPos).addScaledVector(this._up, 2.28);
 
       // Pure spline forward look + optional user drag yaw/pitch (clamped safely ahead of the nose)
-      this.track.getPointAndFrame(lookS, this.trackLine, this._camDesiredLook, this._tan, this._right);
+      this.track.getPointAndFrameWithSwitch(lookS, this.trackLine, this.activeTraversal, this._camDesiredLook, this._tan, this._right);
       this._camDesiredLook
         .addScaledVector(this._up, 1.95 + pitchSin * 14)
         .addScaledVector(this._frontRight, yawSin * 20);
@@ -1485,17 +1669,16 @@ export class LrtSimulatorEngine {
     if (!this.train || !this.track) return;
     const lead = this.train.cars[0];
 
-    // Keep FOV strictly fixed on Front Camera (zero speed-pumping distortion!); gentle dynamic FOV on other cameras
+    // Fixed portrait-friendly FOV on both driver & front cameras (zero speed-pumping distortion or jitter!)
+    const isPortrait = this.camera.aspect < 0.85;
+    const isSteadyCam = this.cameraMode === 'driver' || this.cameraMode === 'front';
     const targetFov =
       this.cameraMode === 'front'
-        ? 58
+        ? (isPortrait ? 64 : 58)
         : this.cameraMode === 'driver'
-          ? 62 + (speedKmh / 80) * 5
+          ? (isPortrait ? 72 : 62)
           : 60 + (speedKmh / 80) * 3.5;
-    const nextFov =
-      this.cameraMode === 'front'
-        ? targetFov
-        : THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
+    const nextFov = isSteadyCam ? targetFov : THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
     if (Math.abs(nextFov - this.camera.fov) > 0.01) {
       this.camera.fov = nextFov;
       this.camera.updateProjectionMatrix();
@@ -1512,19 +1695,17 @@ export class LrtSimulatorEngine {
       this.camera.position.lerpVectors(this._camFromPos, this._camDesiredPos, ease);
       this._lookTarget.lerpVectors(this._camFromLook, this._camDesiredLook, ease);
       this.camera.lookAt(this._lookTarget);
-    } else if (this.cameraMode === 'front') {
-      // Lock Front Camera directly onto spline target with ZERO frame-lag spring jitter or roll!
+    } else if (isSteadyCam) {
+      // Lock driver & front cameras directly onto spline target with ZERO frame-lag spring jitter or clipping!
       this.camera.position.copy(this._camDesiredPos);
       this.camera.lookAt(this._camDesiredLook);
     } else {
       const stiffness =
-        this.cameraMode === 'driver'
-          ? 20
-          : this.cameraMode === 'passenger' || this.cameraMode === 'interior'
-            ? 15
-            : this.cameraMode === 'rear'
-              ? 10
-              : 8;
+        this.cameraMode === 'passenger' || this.cameraMode === 'interior'
+          ? 15
+          : this.cameraMode === 'rear'
+            ? 10
+            : 8;
       this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-stiffness * dt));
       this.camera.lookAt(this._camDesiredLook);
     }
@@ -1547,10 +1728,17 @@ export class LrtSimulatorEngine {
     const route = ROUTES[this.config.routeId];
     const nextInfo = this.getNextStationInfo();
     const stIdx = this.findCurrentStationZone();
-    const speedLimitKmh = this.track ? this.track.getSpeedLimitAt(this.s) : 60;
+    const speedLimitKmh = this.track ? this.track.getSpeedLimitAt(this.s, Boolean(this.activeTraversal)) : 60;
     const speedKmh = this.speedMs * 3.6;
     const alignM =
       stIdx >= 0 && this.track ? this.s - this.track.stationDistances[stIdx] : 0;
+    const nearestSwitch = this.track ? this.track.getNearestSwitchZone(this.s, 155) : null;
+    let switchProgress = 0;
+    if (this.activeTraversal && this.track) {
+      const z = this.track.switchZones[this.activeTraversal.zoneIndex];
+      const rawT = (this.s - z.startS) / Math.max(1, z.length);
+      switchProgress = THREE.MathUtils.clamp(this.activeTraversal.crossDir === 1 ? rawT : 1 - rawT, 0, 1);
+    }
 
     const snap: TelemetrySnapshot = {
       speedKmh,
@@ -1576,8 +1764,17 @@ export class LrtSimulatorEngine {
       direction: this.direction,
       trackLine: this.trackLine,
       canSwitchTrack:
-        stIdx === 0 || stIdx === route.stations.length - 1,
-      canReverseDirection: this.speedMs <= 0.35 && this.doorState === 'closed',
+        (stIdx === 0 || stIdx === route.stations.length - 1 || Boolean(nearestSwitch)) &&
+        !this.autoSwitchState &&
+        !this.activeTraversal,
+      canReverseDirection: this.speedMs <= 0.35 && this.doorState === 'closed' && !this.autoSwitchState,
+      inSwitchZone: Boolean(this.activeTraversal || nearestSwitch?.inside),
+      canToggleSwitch: Boolean(nearestSwitch) && !this.activeTraversal && !this.autoSwitchState,
+      switchPosition: nearestSwitch?.zone.position || 'normal',
+      switchAutoActive: Boolean(this.autoSwitchState),
+      switchLimitKmh: SWITCH_SPEED_LIMIT_KMH,
+      activeSwitchLabel: nearestSwitch?.zone.label || '',
+      switchProgress,
       timeHour: this.timeHour,
       formattedTime: formatClock(this.timeHour),
       weather: this.weather,

@@ -39,10 +39,7 @@ export class LrtAudioEngine {
   private announcementQueue: QueuedAnnouncement[] = [];
   private isSpeaking = false;
   private announcementSeq = 0;
-  private onAnnouncementError: ((msg: string) => void) | null = null;
-  private lastErrorReportedAt = 0;
   private ttsRateLimitedUntil = 0;
-  private rateLimitNotified = false;
   private cachedVoices: SpeechSynthesisVoice[] = [];
   private voicesBound = false;
 
@@ -97,8 +94,8 @@ export class LrtAudioEngine {
     muted: false,
   };
 
-  public setAnnouncementErrorHandler(cb: (msg: string) => void): void {
-    this.onAnnouncementError = cb;
+  public setAnnouncementErrorHandler(_cb: (msg: string) => void): void {
+    // Intentionally silent: failed announcements use local voice or skip quietly without error banners.
   }
 
   public unlock(): void {
@@ -842,11 +839,9 @@ export class LrtAudioEngine {
       body: JSON.stringify({ text: normalized, style }),
     });
     if (!resp.ok) {
-      let errMsg = `Layanan pengumuman suara gagal (${resp.status}).`;
       let retryAfterSeconds = 0;
       try {
-        const body = (await resp.json()) as { error?: string; retryAfterSeconds?: number };
-        if (body?.error) errMsg = body.error;
+        const body = (await resp.json()) as { retryAfterSeconds?: number };
         if (typeof body?.retryAfterSeconds === 'number') retryAfterSeconds = body.retryAfterSeconds;
       } catch {
         // Ignore JSON parse failure
@@ -855,18 +850,12 @@ export class LrtAudioEngine {
         const headerRetry = Number(resp.headers.get('Retry-After') || 0);
         const waitSec = retryAfterSeconds > 0 ? retryAfterSeconds : headerRetry > 0 ? headerRetry : 600;
         this.ttsRateLimitedUntil = Date.now() + Math.min(waitSec, 24 * 3600) * 1000;
-        if (!this.rateLimitNotified) {
-          this.rateLimitNotified = true;
-          this.lastErrorReportedAt = Date.now();
-          this.onAnnouncementError?.(`${errMsg} Suara wanita lokal diaktifkan sementara.`);
-        }
         return null;
       }
-      throw new Error(errMsg);
+      return null;
     }
-    // Reset rate-limit warning state if a subsequent request succeeds
-    this.rateLimitNotified = false;
     const arrayBuf = await resp.arrayBuffer();
+    if (!arrayBuf || arrayBuf.byteLength === 0) return null;
     const audioBuf = await this.ctx.decodeAudioData(arrayBuf.slice(0));
     if (this.paBufferCache.size > 60) {
       const firstKey = this.paBufferCache.keys().next().value;
@@ -895,6 +884,12 @@ export class LrtAudioEngine {
     }
     load();
     return this.cachedVoices;
+  }
+
+  private hasUsableLocalVoice(): boolean {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+    const voices = this.ensureVoicesLoaded();
+    return voices.length > 0;
   }
 
   private pickIndonesianFemaleVoice(): { voice: SpeechSynthesisVoice | null; isNativeFemaleId: boolean } {
@@ -1050,27 +1045,25 @@ export class LrtAudioEngine {
     const mySeq = this.announcementSeq;
 
     try {
-      // Start fetching server TTS WAV in parallel with playing the LRT 3-tone chime
-      const voicePromise = this.fetchVoiceBuffer(next.text, next.style).catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : 'Suara pengumuman server belum tersedia.';
-        const nowMs = Date.now();
-        if (this.onAnnouncementError && nowMs - this.lastErrorReportedAt > 25000) {
-          this.lastErrorReportedAt = nowMs;
-          this.onAnnouncementError(`${msg} Menggunakan suara wanita lokal.`);
-        }
-        return null;
-      });
+      // Validate server audio availability BEFORE playing chime so failed audio never chimes or stalls
+      let buf: AudioBuffer | null = null;
+      try {
+        buf = await this.fetchVoiceBuffer(next.text, next.style);
+      } catch {
+        buf = null;
+      }
+
+      if (mySeq !== this.announcementSeq || this.settings.muted) return;
+
+      const canUseLocal = !buf && this.hasUsableLocalVoice();
+      if (!buf && !canUseLocal) {
+        // Neither server audio nor local Indonesian voice available — skip silently with zero chime/error
+        return;
+      }
 
       if (next.withChime) {
         await this.playChime();
       }
-      if (mySeq !== this.announcementSeq) {
-        this.isSpeaking = false;
-        void this.drainAnnouncementQueue();
-        return;
-      }
-
-      const buf = await voicePromise;
       if (mySeq !== this.announcementSeq || this.settings.muted) return;
 
       if (buf && this.ctx && this.paBus) {
@@ -1083,14 +1076,26 @@ export class LrtAudioEngine {
           src.buffer = buf;
           src.connect(this.paBus);
           this.paCurrentSource = src;
+          const maxMs = Math.min(25000, Math.max(4000, Math.ceil(buf.duration * 1000) + 1200));
+          const guard = window.setTimeout(() => {
+            if (this.paCurrentSource === src) this.paCurrentSource = null;
+            resolve();
+          }, maxMs);
           src.onended = () => {
+            window.clearTimeout(guard);
             if (this.paCurrentSource === src) this.paCurrentSource = null;
             resolve();
           };
-          src.start();
+          try {
+            src.start();
+          } catch {
+            window.clearTimeout(guard);
+            if (this.paCurrentSource === src) this.paCurrentSource = null;
+            resolve();
+          }
         });
-      } else {
-        // Automatic Indonesian female local voice fallback when server TTS quota is exhausted or unavailable
+      } else if (canUseLocal) {
+        // Silent Indonesian female local voice fallback when server TTS is unavailable or rate-limited
         await this.speakLocalFemaleFallback(next.text, mySeq);
       }
     } finally {

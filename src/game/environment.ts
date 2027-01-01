@@ -30,8 +30,8 @@ export function createEnvironmentRig(scene: THREE.Scene, isSoftwareGl: boolean):
   sunLight.shadow.camera.right = 95;
   sunLight.shadow.camera.top = 95;
   sunLight.shadow.camera.bottom = -95;
-  sunLight.shadow.bias = -0.00045;
-  sunLight.shadow.normalBias = 0.03;
+  sunLight.shadow.bias = -0.0007;
+  sunLight.shadow.normalBias = 0.05;
   group.add(sunLight, sunLight.target);
 
   // Cool sky / warm ground hemisphere fill
@@ -153,9 +153,9 @@ export function createEnvironmentRig(scene: THREE.Scene, isSoftwareGl: boolean):
     fog.color.copy(skyColor);
     fog.density = fogDensity;
 
-    // Refresh procedural PMREM reflection map when hour bucket or weather changes!
+    // Refresh procedural PMREM reflection map at most once per full sim hour or weather change (eliminates mid-drive hitch/flash)
     if (renderer && !isSoftwareGl) {
-      const envKey = `${Math.floor(h * 2)}_${weather}`;
+      const envKey = `${Math.floor(h)}_${weather}`;
       if (envKey !== lastEnvKey) {
         lastEnvKey = envKey;
         if (!pmremGen) pmremGen = new THREE.PMREMGenerator(renderer);
@@ -181,22 +181,27 @@ export function createEnvironmentRig(scene: THREE.Scene, isSoftwareGl: boolean):
     moonDisc.visible = sy < 0.15;
     moonDisc.position.set(focusPos.x - sx * skyR, Math.max(-40, -sy * skyR), focusPos.z - 320);
 
+    // Texel-snap shadow camera anchor to 1.0 m world grid to eliminate shadow edge swimming/flickering
+    const snapX = Math.round(focusPos.x);
+    const snapY = Math.round(focusPos.y);
+    const snapZ = Math.round(focusPos.z);
+
     if (isDay) {
-      sunLight.position.set(focusPos.x + sx * sunDist, Math.max(30, sy * sunDist), focusPos.z + 65);
+      sunLight.position.set(snapX + sx * sunDist, Math.max(30, sy * sunDist), snapZ + 65);
       sunLight.color.set(h < 7.2 || h > 16.8 ? 0xffb380 : 0xfff6e0);
       sunLight.intensity = THREE.MathUtils.lerp(2.4, 0.92, rainFactor * 0.85 + (weather === 'mendung' ? 0.55 : 0));
       hemiLight.color.set(weather === 'hujan' ? 0x64748b : 0x93c5fd);
       hemiLight.groundColor.set(0x3f4752);
       hemiLight.intensity = THREE.MathUtils.lerp(0.92, 0.52, rainFactor * 0.5);
     } else {
-      sunLight.position.set(focusPos.x - sx * sunDist, 95, focusPos.z + 65);
+      sunLight.position.set(snapX - sx * sunDist, 95, snapZ + 65);
       sunLight.color.set(0x9bb8eb);
       sunLight.intensity = 0.44;
       hemiLight.color.set(0x1e293b);
       hemiLight.groundColor.set(0x0f172a);
       hemiLight.intensity = 0.36;
     }
-    sunLight.target.position.copy(focusPos);
+    sunLight.target.position.set(snapX, snapY, snapZ);
 
     rainPoints.visible = rainFactor > 0.05;
     if (rainPoints.visible) {

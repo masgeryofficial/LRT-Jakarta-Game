@@ -16,6 +16,7 @@ import {
   X,
   EyeOff,
   RotateCcw,
+  GitBranch,
 } from 'lucide-react';
 import {
   CAMERA_LABELS,
@@ -41,6 +42,7 @@ interface GameHudProps {
   onSelectCamera: (mode: CameraMode) => void;
   onResetCamera: () => void;
   onReverseDirection: () => void;
+  onToggleSwitch: () => void;
   onSwitchTrack: () => void;
   onOpenPause: () => void;
   onOpenMap: () => void;
@@ -76,6 +78,7 @@ export function GameHud({
   onSelectCamera,
   onResetCamera,
   onReverseDirection,
+  onToggleSwitch,
   onSwitchTrack,
   onOpenPause,
   onOpenMap,
@@ -149,7 +152,15 @@ export function GameHud({
                 </span>
                 <span className="text-slate-600">·</span>
                 <span className={`font-semibold ${signalColor}`}>{signalText}</span>
-                {telemetry.atStationIndex >= 0 && (
+                {telemetry.inSwitchZone && (
+                  <>
+                    <span className="text-slate-600">·</span>
+                    <span className={telemetry.switchPosition === 'reversed' ? 'text-amber-300 font-bold' : 'text-emerald-400'}>
+                      {telemetry.switchPosition === 'reversed' ? `WSL ${telemetry.switchLimitKmh}` : 'WSL LURUS'}
+                    </span>
+                  </>
+                )}
+                {telemetry.atStationIndex >= 0 && !telemetry.inSwitchZone && (
                   <>
                     <span className="text-slate-600">·</span>
                     <span className={telemetry.psdAligned ? 'text-emerald-400' : 'text-amber-400'}>
@@ -430,16 +441,39 @@ export function GameHud({
                       <span>Balik Arah ({telemetry.direction === 'forward' ? 'Maju' : 'Mundur'})</span>
                     </button>
 
-                    {telemetry.canSwitchTrack && (
+                    {telemetry.canToggleSwitch && (
+                      <button
+                        onClick={onToggleSwitch}
+                        className={`min-h-[42px] flex items-center justify-center gap-1.5 px-3 text-xs font-bold rounded border cursor-pointer ${
+                          telemetry.switchPosition === 'reversed'
+                            ? 'bg-amber-600/90 text-white border-amber-300'
+                            : 'bg-emerald-800/75 text-emerald-100 border-emerald-400/70'
+                        }`}
+                      >
+                        <GitBranch className="w-4 h-4 shrink-0" />
+                        <span>
+                          Wesel: {telemetry.switchPosition === 'reversed' ? 'BELOK' : 'LURUS'}
+                        </span>
+                      </button>
+                    )}
+
+                    {(telemetry.canSwitchTrack || telemetry.switchAutoActive) && (
                       <button
                         onClick={() => {
                           onSwitchTrack();
-                          setDrawerOpen(false);
+                          if (!telemetry.switchAutoActive) setDrawerOpen(false);
                         }}
-                        className="min-h-[42px] flex items-center justify-center gap-1.5 px-3 text-xs font-bold rounded border bg-red-600/90 text-white border-red-400 cursor-pointer"
+                        disabled={telemetry.switchAutoActive}
+                        className={`min-h-[42px] flex items-center justify-center gap-1.5 px-3 text-xs font-bold rounded border ${
+                          telemetry.switchAutoActive
+                            ? 'bg-amber-700/70 text-amber-100 border-amber-400 cursor-wait'
+                            : 'bg-red-600/90 text-white border-red-400 cursor-pointer'
+                        }`}
                       >
                         <ArrowLeftRight className="w-4 h-4 shrink-0" />
-                        <span>Balik Jalur &amp; Arah</span>
+                        <span>
+                          {telemetry.switchAutoActive ? 'Manuver Wesel...' : 'Pindah Jalur Otomatis'}
+                        </span>
                       </button>
                     )}
                   </div>
@@ -740,13 +774,36 @@ export function GameHud({
                       <span>Balik Arah</span>
                     </button>
 
-                    {telemetry.canSwitchTrack && (
+                    {telemetry.canToggleSwitch && (
+                      <button
+                        onClick={onToggleSwitch}
+                        title={telemetry.activeSwitchLabel || 'Sakelar Wesel'}
+                        className={`flex items-center gap-1 px-2.5 h-8 text-[11px] font-bold rounded border cursor-pointer whitespace-nowrap ${
+                          telemetry.switchPosition === 'reversed'
+                            ? 'bg-amber-600/90 text-white border-amber-300'
+                            : 'bg-emerald-800/75 text-emerald-100 border-emerald-400/70 hover:bg-emerald-700/80'
+                        }`}
+                      >
+                        <GitBranch className="w-3.5 h-3.5" />
+                        <span>Wesel: {telemetry.switchPosition === 'reversed' ? 'BELOK' : 'LURUS'}</span>
+                      </button>
+                    )}
+
+                    {(telemetry.canSwitchTrack || telemetry.switchAutoActive) && (
                       <button
                         onClick={onSwitchTrack}
-                        className="flex items-center gap-1 px-2.5 h-8 text-[11px] font-bold rounded border bg-red-600/85 text-white border-red-400 cursor-pointer whitespace-nowrap"
+                        disabled={telemetry.switchAutoActive}
+                        title="Pindah jalur melalui wesel stasiun akhir secara otomatis (T)"
+                        className={`flex items-center gap-1 px-2.5 h-8 text-[11px] font-bold rounded border whitespace-nowrap ${
+                          telemetry.switchAutoActive
+                            ? 'bg-amber-700/75 text-amber-100 border-amber-400 cursor-wait'
+                            : 'bg-red-600/85 hover:bg-red-500 text-white border-red-400 cursor-pointer'
+                        }`}
                       >
                         <ArrowLeftRight className="w-3.5 h-3.5" />
-                        <span>Balik Jalur</span>
+                        <span>
+                          {telemetry.switchAutoActive ? 'Manuver Wesel...' : 'Pindah Jalur Otomatis'}
+                        </span>
                       </button>
                     )}
                   </div>

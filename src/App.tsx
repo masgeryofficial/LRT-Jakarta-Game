@@ -301,6 +301,7 @@ export default function App() {
           onSelectCamera={(m) => engineRef.current?.setCameraMode(m)}
           onResetCamera={handleResetCamera}
           onReverseDirection={handleReverseDirection}
+          onToggleSwitch={() => engineRef.current?.toggleSwitchPosition()}
           onSwitchTrack={() => engineRef.current?.switchTrackAndReverse()}
           onOpenPause={() => handlePauseToggle(true)}
           onOpenMap={() => setMapOpen(true)}

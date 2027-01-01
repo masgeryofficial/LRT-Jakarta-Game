@@ -239,9 +239,9 @@ export function buildJakartaCity(
 
   const roadSegLen = 18;
   const roadCount = Math.ceil(track.totalLength / roadSegLen);
-  const roadInst = new THREE.InstancedMesh(new THREE.BoxGeometry(26, 0.24, roadSegLen + 1.2), roadMat, roadCount);
+  const roadInst = new THREE.InstancedMesh(new THREE.BoxGeometry(26, 0.24, roadSegLen + 0.28), roadMat, roadCount);
   roadInst.receiveShadow = true;
-  const sideWalkInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.4, 0.36, roadSegLen + 0.8), sidewalkMat, roadCount * 2);
+  const sideWalkInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.4, 0.36, roadSegLen + 0.22), sidewalkMat, roadCount * 2);
 
   // Streetlamps
   const lampSpacing = 54;
@@ -263,6 +263,26 @@ export function buildJakartaCity(
   const up = new THREE.Vector3(0, 1, 0);
   const lookTarget = new THREE.Vector3();
 
+  // Fast sampled track centerline coordinates for global building & landmark clearance guard
+  const clearanceStep = 14;
+  const clearanceSamples = Math.ceil(track.totalLength / clearanceStep) + 1;
+  const trackXZ = new Float32Array(clearanceSamples * 2);
+  for (let k = 0; k < clearanceSamples; k++) {
+    const sC = Math.min(track.totalLength - 0.5, k * clearanceStep);
+    track.centerCurve.getPointAt(sC / track.totalLength, pos);
+    trackXZ[k * 2] = pos.x;
+    trackXZ[k * 2 + 1] = pos.z;
+  }
+  const isClearOfTrack = (wx: number, wz: number, minDist: number): boolean => {
+    const minSq = minDist * minDist;
+    for (let k = 0; k < clearanceSamples; k++) {
+      const dx = wx - trackXZ[k * 2];
+      const dz = wz - trackXZ[k * 2 + 1];
+      if (dx * dx + dz * dz < minSq) return false;
+    }
+    return true;
+  };
+
   for (let i = 0; i < roadCount; i++) {
     const s = Math.min(track.totalLength - 1, (i + 0.5) * roadSegLen);
     track.centerCurve.getPointAt(s / track.totalLength, pos);
@@ -271,16 +291,17 @@ export function buildJakartaCity(
     tan.normalize();
     right.crossVectors(tan, up).normalize();
 
-    dummy.position.set(pos.x, 0.12, pos.z);
-    lookTarget.set(pos.x + tan.x, 0.12, pos.z + tan.z);
+    const altRoad = i % 2 === 0 ? 0 : -0.016;
+    dummy.position.set(pos.x, 0.12 + altRoad, pos.z);
+    lookTarget.set(pos.x + tan.x, 0.12 + altRoad, pos.z + tan.z);
     dummy.lookAt(lookTarget);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     roadInst.setMatrixAt(i, dummy.matrix);
 
     [-14.6, 14.6].forEach((swOff, idx) => {
-      dummy.position.set(pos.x + right.x * swOff, 0.18, pos.z + right.z * swOff);
-      lookTarget.set(dummy.position.x + tan.x, 0.18, dummy.position.z + tan.z);
+      dummy.position.set(pos.x + right.x * swOff, 0.18 + altRoad * 0.8, pos.z + right.z * swOff);
+      lookTarget.set(dummy.position.x + tan.x, 0.18 + altRoad * 0.8, dummy.position.z + tan.z);
       dummy.lookAt(lookTarget);
       dummy.updateMatrix();
       sideWalkInst.setMatrixAt(i * 2 + idx, dummy.matrix);
@@ -328,11 +349,16 @@ export function buildJakartaCity(
     gate.position.set(pos.x, 0, pos.z);
     gate.lookAt(pos.x + tan.x, 0, pos.z + tan.z);
 
-    const zebraMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
+    const zebraMat = new THREE.MeshBasicMaterial({
+      color: 0xf1f5f9,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
     for (let zx = -10.5; zx <= 10.5; zx += 2.6) {
       const strip = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 3.8), zebraMat);
       strip.rotation.x = -Math.PI / 2;
-      strip.position.set(zx, 0.27, 0);
+      strip.position.set(zx, 0.30, 0);
       gate.add(strip);
     }
 
@@ -475,28 +501,33 @@ export function buildJakartaCity(
       if (ti < maxTrees && rand() > 0.14) {
         const tx = pos.x + right.x * (side * (18.6 + rand() * 3.5));
         const tz = pos.z + right.z * (side * (18.6 + rand() * 3.5));
-        const sc = 0.8 + rand() * 0.6;
-        dummy.position.set(tx, 2.1 * sc, tz);
-        dummy.rotation.set(0, rand() * Math.PI, 0);
-        dummy.scale.set(sc, sc, sc);
-        dummy.updateMatrix();
-        trunkInst.setMatrixAt(ti, dummy.matrix);
-        dummy.position.set(tx, 5.2 * sc, tz);
-        dummy.scale.set(sc * (0.9 + rand() * 0.35), sc * (0.85 + rand() * 0.35), sc * (0.9 + rand() * 0.35));
-        dummy.updateMatrix();
-        canopyInst.setMatrixAt(ti, dummy.matrix);
-        tintColor.setHSL(0.32 + rand() * 0.06, 0.36 + rand() * 0.15, 0.28 + rand() * 0.1);
-        canopyInst.setColorAt(ti, tintColor);
-        ti++;
+        if (isClearOfTrack(tx, tz, 17)) {
+          const sc = 0.8 + rand() * 0.6;
+          dummy.position.set(tx, 2.1 * sc, tz);
+          dummy.rotation.set(0, rand() * Math.PI, 0);
+          dummy.scale.set(sc, sc, sc);
+          dummy.updateMatrix();
+          trunkInst.setMatrixAt(ti, dummy.matrix);
+          dummy.position.set(tx, 5.2 * sc, tz);
+          dummy.scale.set(sc * (0.9 + rand() * 0.35), sc * (0.85 + rand() * 0.35), sc * (0.9 + rand() * 0.35));
+          dummy.updateMatrix();
+          canopyInst.setMatrixAt(ti, dummy.matrix);
+          tintColor.setHSL(0.32 + rand() * 0.06, 0.36 + rand() * 0.15, 0.28 + rand() * 0.1);
+          canopyInst.setColorAt(ti, tintColor);
+          ti++;
+        }
       }
 
       for (let row = 0; row < 2; row++) {
-        const distOut = (row === 0 ? 46 : 102) + rand() * 28;
+        const distOut = (row === 0 ? 48 : 104) + rand() * 28;
         const bx = pos.x + right.x * (side * distOut) + (rand() - 0.5) * 14;
         const bz = pos.z + right.z * (side * distOut) + (rand() - 0.5) * 14;
         const w = 18 + rand() * 22;
         const d = 18 + rand() * 22;
         const yaw = Math.atan2(tan.x, tan.z);
+        // Never allow any procedural building or roof to intrude on viaducts or stations!
+        const minClear = Math.max(w, d) * 0.62 + 22;
+        if (!isClearOfTrack(bx, bz, minClear)) continue;
 
         if (density >= 0.8 && gi < 200 && rand() < 0.72) {
           const h = (row === 0 ? 45 : 75) + rand() * (density * 115);
@@ -614,36 +645,50 @@ export function buildJakartaCity(
     group.add(signGantry);
   }
 
-  // Signature Authentic District Landmarks & Waterways
-  route.stations.forEach((st) => {
+  // Signature Authentic District Landmarks & Waterways (strictly offset perpendicular to track tangent!)
+  route.stations.forEach((st, stIdx) => {
     const lm = new THREE.Group();
+    const sDist = track.stationDistances[stIdx];
+    const uSt = THREE.MathUtils.clamp(sDist / track.totalLength, 0.002, 0.998);
+    track.centerCurve.getPointAt(uSt, pos);
+    track.centerCurve.getTangentAt(uSt, tan).normalize();
+    tan.y = 0;
+    tan.normalize();
+    right.crossVectors(tan, up).normalize();
+    const stYaw = Math.atan2(tan.x, tan.z);
+
     if (st.landmark === 'manggarai') {
-      // Kali Ciliwung / Pintu Air Manggarai canal curving alongside station
-      const canal = buildCanalSegment(st.x - 36, st.z, 340, 26, -0.35, waterMat, embankmentMat);
+      const canal = buildCanalSegment(st.x - right.x * 46, st.z - right.z * 46, 340, 26, stYaw, waterMat, embankmentMat);
       group.add(canal);
 
-      // Pintu Air Manggarai sluice gate concrete arch bridge
+      const sluiceX = st.x - right.x * 46;
+      const sluiceZ = st.z - right.z * 46;
       const sluice = new THREE.Mesh(new THREE.BoxGeometry(30, 5.2, 4.5), embankmentMat);
-      sluice.position.set(st.x - 36, 2.8, st.z - 55);
-      sluice.rotation.y = -0.35;
+      sluice.position.set(sluiceX, 2.8, sluiceZ);
+      sluice.rotation.y = stYaw;
       group.add(sluice);
 
-      // Pasaraya Manggarai commercial corner landmark near Jl. Sultan Agung / Jl. Tambak
+      const pasarayaX = st.x + right.x * 68;
+      const pasarayaZ = st.z + right.z * 68;
       const pasaraya = new THREE.Mesh(new THREE.BoxGeometry(44, 28, 52), commMat);
-      pasaraya.position.set(st.x + 56, 14, st.z - 42);
+      pasaraya.position.set(pasarayaX, 14, pasarayaZ);
+      pasaraya.rotation.y = stYaw;
       const pSign = new THREE.Mesh(
         new THREE.BoxGeometry(45, 2.4, 53),
         new THREE.MeshStandardMaterial({ color: 0x0f766e, emissive: 0x0d9488, emissiveIntensity: 0.4 }),
       );
-      pSign.position.set(st.x + 56, 24, st.z - 42);
+      pSign.position.set(pasarayaX, 24, pasarayaZ);
+      pSign.rotation.y = stYaw;
       group.add(pasaraya, pSign);
 
-      // Ground-level Manggarai KRL Commuterline grand station shed + active moving KRL train!
+      const shedX = st.x + right.x * 48;
+      const shedZ = st.z + right.z * 48;
       const krlShed = new THREE.Mesh(
-        new THREE.BoxGeometry(38, 12, 92),
+        new THREE.BoxGeometry(32, 11, 88),
         new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 }),
       );
-      krlShed.position.set(st.x + 34, 6, st.z + 20);
+      krlShed.position.set(shedX, 5.5, shedZ);
+      krlShed.rotation.y = stYaw;
       group.add(krlShed);
 
       krlTrain = new THREE.Group();
@@ -653,33 +698,34 @@ export function buildJakartaCity(
         car.position.z = c * 18.2 - 27;
         krlTrain.add(car);
       }
-      krlCenterX = st.x + 28;
-      krlBaseZ = st.z + 20;
+      krlCenterX = st.x + right.x * 36;
+      krlBaseZ = st.z + right.z * 36;
       krlTrain.position.set(krlCenterX, 1.85, krlBaseZ);
+      krlTrain.rotation.y = stYaw;
       group.add(krlTrain);
     } else if (st.landmark === 'dukuh_atas' || st.landmark === 'sudirman_hi') {
-      // Banjir Kanal Barat (BKB) waterway along western side of TOD Dukuh Atas
       if (st.landmark === 'dukuh_atas') {
-        const bkb = buildCanalSegment(st.x - 44, st.z, 320, 28, 0.25, waterMat, embankmentMat);
+        const bkbX = st.x - right.x * 52;
+        const bkbZ = st.z - right.z * 52;
+        const bkb = buildCanalSegment(bkbX, bkbZ, 320, 28, stYaw, waterMat, embankmentMat);
         group.add(bkb);
 
-        // Sweeping JPM Serambi Temu Dukuh Atas pedestrian skybridge spanning over boulevard
+        // Sweeping JPM Serambi Temu pedestrian skybridge raised safely above viaduct & train envelope (y >= 19.6m!)
         const jpm = new THREE.Group();
+        jpm.position.set(st.x, 19.8, st.z);
+        jpm.rotation.y = stYaw;
         const jpmDeck = new THREE.Mesh(
-          new THREE.BoxGeometry(58, 1.8, 6.2),
+          new THREE.BoxGeometry(58, 1.6, 6.0),
           new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.35, metalness: 0.3 }),
         );
-        jpmDeck.position.set(st.x - 16, 13.8, st.z + 18);
         const jpmArch = new THREE.Mesh(
           new THREE.TorusGeometry(22, 0.65, 8, 24, Math.PI),
           new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.3, metalness: 0.5 }),
         );
-        jpmArch.position.set(st.x - 16, 13.8, st.z + 18);
         jpm.add(jpmDeck, jpmArch);
         group.add(jpm);
       }
 
-      // Landmark Centre / Sudirman tapering supertall tower
       const h = st.landmark === 'dukuh_atas' ? 205 : 172;
       const tower = new THREE.Mesh(new THREE.BoxGeometry(34, h, 34), glassMat);
       tower.position.y = h / 2;
@@ -690,17 +736,17 @@ export function buildJakartaCity(
         new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.2 }),
       );
       spire.position.y = h + 42;
-      // Red aviation warning beacon at spire tip
       const beacon = new THREE.Mesh(
         new THREE.SphereGeometry(1.1, 8, 8),
         new THREE.MeshBasicMaterial({ color: 0xef4444 }),
       );
       beacon.position.y = h + 60;
       lm.add(tower, step, spire, beacon);
-      lm.position.set(st.x + (st.landmark === 'dukuh_atas' ? 56 : -62), 0, st.z - 22);
+      const tSide = st.landmark === 'dukuh_atas' ? 66 : -68;
+      lm.position.set(st.x + right.x * tSide, 0, st.z + right.z * tSide);
+      lm.rotation.y = stYaw;
       group.add(lm);
     } else if (st.landmark === 'pancoran') {
-      // Patung Dirgantara curved pedestal silhouette
       const arch = new THREE.Mesh(new THREE.BoxGeometry(4, 25, 4), embankmentMat);
       arch.position.set(0, 12.5, 0);
       arch.rotation.z = -0.32;
@@ -711,7 +757,7 @@ export function buildJakartaCity(
       fig.position.set(4.8, 26, 0);
       fig.rotation.z = -1.1;
       lm.add(arch, fig);
-      lm.position.set(st.x + 38, 0, st.z - 24);
+      lm.position.set(st.x + right.x * 46, 0, st.z + right.z * 46);
       group.add(lm);
     } else if (st.landmark === 'tmii') {
       const shell = new THREE.Mesh(
@@ -720,10 +766,9 @@ export function buildJakartaCity(
       );
       shell.scale.set(1.3, 0.9, 1.0);
       lm.add(shell);
-      lm.position.set(st.x + 58, 0, st.z + 8);
+      lm.position.set(st.x + right.x * 64, 0, st.z + right.z * 64);
       group.add(lm);
     } else if (st.landmark === 'velodrome') {
-      // Jakarta International Velodrome swooping white dome
       const bowl = new THREE.Mesh(
         new THREE.CylinderGeometry(30, 34, 16, 22),
         new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.42, metalness: 0.28 }),
@@ -736,59 +781,80 @@ export function buildJakartaCity(
       roof.rotation.x = Math.PI / 2;
       roof.position.y = 16;
       lm.add(bowl, roof);
-      lm.position.set(st.x + 64, 0, st.z);
+      lm.position.set(st.x + right.x * 72, 0, st.z + right.z * 72);
       group.add(lm);
     } else if (st.landmark === 'kelapa_gading') {
-      // Mall Kelapa Gading (MKG) wide retail complex + SPBU canopy
-      const mall = new THREE.Mesh(new THREE.BoxGeometry(56, 22, 82), commMat);
-      mall.position.y = 11;
-      const band = new THREE.Mesh(
-        new THREE.BoxGeometry(57, 2.4, 83),
-        new THREE.MeshStandardMaterial({ color: 0x2563eb, emissive: 0x1d4ed8, emissiveIntensity: 0.42 }),
-      );
-      band.position.y = 19;
-      // SPBU red-white fuel station canopy on opposite side
-      const spbu = new THREE.Mesh(
-        new THREE.BoxGeometry(16, 1.2, 10),
-        new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.4 }),
-      );
-      spbu.position.set(112, 5.2, 24);
-      lm.add(mall, band, spbu);
-      lm.position.set(st.x - 58, 0, st.z);
-      group.add(lm);
+      // Strictly perpendicular to Boulevard Utara & Boulevard Selatan diagonal track!
+      // Keeps Pegangsaan Dua, Boulevard Utara, and Boulevard Selatan platforms & rails 100% OPEN with zero wall blocking!
+      const mallOff = 74;
+      const mallX = st.x - right.x * mallOff;
+      const mallZ = st.z - right.z * mallOff;
+      if (isClearOfTrack(mallX, mallZ, 52)) {
+        const mall = new THREE.Mesh(new THREE.BoxGeometry(50, 20, 76), commMat);
+        mall.position.y = 10;
+        const band = new THREE.Mesh(
+          new THREE.BoxGeometry(51, 2.2, 77),
+          new THREE.MeshStandardMaterial({ color: 0x2563eb, emissive: 0x1d4ed8, emissiveIntensity: 0.42 }),
+        );
+        band.position.y = 17.5;
+        lm.add(mall, band);
+        lm.position.set(mallX, 0, mallZ);
+        lm.rotation.y = stYaw;
+        group.add(lm);
+      }
+      // SPBU red-white fuel canopy well clear on the opposite side of the boulevard
+      const spbuX = st.x + right.x * 52;
+      const spbuZ = st.z + right.z * 52;
+      if (isClearOfTrack(spbuX, spbuZ, 38)) {
+        const spbuGroup = new THREE.Group();
+        const spbu = new THREE.Mesh(
+          new THREE.BoxGeometry(16, 1.2, 10),
+          new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.4 }),
+        );
+        spbu.position.y = 5.2;
+        spbuGroup.add(spbu);
+        spbuGroup.position.set(spbuX, 0, spbuZ);
+        spbuGroup.rotation.y = stYaw;
+        group.add(spbuGroup);
+      }
     } else if (st.id === 'equestrian') {
-      // Jakarta International Equestrian Park oval arena & grandstand canopy
       const arena = new THREE.Mesh(
         new THREE.BoxGeometry(44, 0.8, 72),
         new THREE.MeshStandardMaterial({ color: 0xc8a97e, roughness: 0.95 }),
       );
-      arena.position.set(58, 0.4, 0);
+      arena.position.set(0, 0.4, 0);
       const stand = new THREE.Mesh(
         new THREE.BoxGeometry(12, 14, 52),
         new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 }),
       );
-      stand.position.set(82, 7, 0);
+      stand.position.set(24, 7, 0);
       lm.add(arena, stand);
-      lm.position.set(st.x, 0, st.z);
+      lm.position.set(st.x + right.x * 62, 0, st.z + right.z * 62);
+      lm.rotation.y = stYaw;
       group.add(lm);
     } else if (st.id === 'kp_rambutan') {
-      // Terminal Kampung Rambutan bus canopy
       const term = new THREE.Mesh(
         new THREE.BoxGeometry(28, 1.4, 62),
         new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.5 }),
       );
-      term.position.set(st.x - 42, 7.5, st.z);
+      term.position.set(st.x - right.x * 52, 7.5, st.z - right.z * 52);
+      term.rotation.y = stYaw;
       group.add(term);
     } else if (st.id === 'harjamukti') {
-      // Cibubur Junction mall complex adjacent to Harjamukti
-      const cj = new THREE.Mesh(new THREE.BoxGeometry(42, 18, 64), commMat);
-      cj.position.set(st.x - 48, 9, st.z - 25);
-      const cjSign = new THREE.Mesh(
-        new THREE.BoxGeometry(43, 2, 65),
-        new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.35 }),
-      );
-      cjSign.position.set(st.x - 48, 16, st.z - 25);
-      group.add(cj, cjSign);
+      const cjX = st.x - right.x * 62;
+      const cjZ = st.z - right.z * 62;
+      if (isClearOfTrack(cjX, cjZ, 44)) {
+        const cj = new THREE.Mesh(new THREE.BoxGeometry(42, 18, 64), commMat);
+        cj.position.set(cjX, 9, cjZ);
+        cj.rotation.y = stYaw;
+        const cjSign = new THREE.Mesh(
+          new THREE.BoxGeometry(43, 2, 65),
+          new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.35 }),
+        );
+        cjSign.position.set(cjX, 16, cjZ);
+        cjSign.rotation.y = stYaw;
+        group.add(cj, cjSign);
+      }
     }
   });
 

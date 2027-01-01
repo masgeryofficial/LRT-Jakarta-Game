@@ -82,6 +82,9 @@ export function buildAllStations(
       map: textures.concreteMap,
       roughness: 0.85,
       metalness: 0.05,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
     }),
   );
   const platformMat = trackMat(
@@ -89,6 +92,9 @@ export function buildAllStations(
       map: textures.platformMap,
       roughness: 0.72,
       metalness: 0.08,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
     }),
   );
   const steelFrameMat = trackMat(
@@ -145,6 +151,9 @@ export function buildAllStations(
       metalness: 0.55,
       roughness: 0.38,
       side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
     }),
   );
   const gateMat = trackMat(
@@ -154,7 +163,14 @@ export function buildAllStations(
     new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.38, metalness: 0.2 }),
   );
   const stopBoardMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
-  const safetyLineMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xeab308 }));
+  const safetyLineMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xeab308,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
   const sharedLightsMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -198,7 +214,7 @@ export function buildAllStations(
   const concourseSegGeo = trackGeo(new THREE.BoxGeometry(20.8, 3.6, 21.6));
   const unitBoxGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
   const platDeckGeo = trackGeo(new THREE.BoxGeometry(PLAT_WIDTH, 0.95, SEG_MESH_LEN));
-  const yellowLineGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.02, SEG_MESH_LEN));
+  const yellowLineGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.032, SEG_MESH_LEN));
   const backWallGeo = trackGeo(new THREE.BoxGeometry(0.18, 2.6, SEG_MESH_LEN));
   const fasciaGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.45, SEG_MESH_LEN + 0.1));
   const psdHeaderGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.34, SEG_MESH_LEN));
@@ -358,15 +374,15 @@ export function buildAllStations(
     for (let i = 0; i < CURVE_SEGMENTS; i++) {
       const localZ = -STATION_HALF_LEN + (i + 0.5) * SEG_LEN;
       const fr = sampleLevelFrame(sDist + localZ);
-      const altY = i % 2 === 0 ? 0 : 0.004;
-      const altX = i % 2 === 0 ? 0 : 0.003;
+      const altY = i % 2 === 0 ? 0 : 0.016;
+      const altX = i % 2 === 0 ? 0 : 0.012;
 
       [-1, 1].forEach((sideNum) => {
         const side = sideNum as -1 | 1;
         const px = side * PLAT_CENTER_X;
 
         pushPlacement(platDecks, fr.pos, fr.quat, px, 0.72 + altY, 0);
-        pushPlacement(yellowLines, fr.pos, fr.quat, side * (PLAT_INNER_EDGE + 0.20), 1.202 + altY, 0);
+        pushPlacement(yellowLines, fr.pos, fr.quat, side * (PLAT_INNER_EDGE + 0.20), 1.216 + altY, 0);
         pushPlacement(
           isGlassWall ? backWallsGlass : backWallsSolid,
           fr.pos,
@@ -388,7 +404,7 @@ export function buildAllStations(
       if (st.archetype === 'cbd_glass') {
         pushPlacement(cbdRoofs, fr.pos, fr.quat, 0, 6.25 + altY, 0, { color: roofColor });
         if (i >= 1 && i <= CURVE_SEGMENTS - 2) {
-          pushPlacement(cbdSkylights, fr.pos, fr.quat, 0, 6.31 + altY, 0);
+          pushPlacement(cbdSkylights, fr.pos, fr.quat, 0, 6.38 + altY, 0);
         }
       } else if (st.archetype === 'transit_arch') {
         pushPlacement(archRoofs, fr.pos, fr.quat, 0, 4.4 + altY, 0, {

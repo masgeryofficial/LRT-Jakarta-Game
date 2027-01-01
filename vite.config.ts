@@ -5,10 +5,34 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')) as {
+    version: string;
+  };
+  const appVersion = pkg.version;
+
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+    },
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'inject-app-version-meta',
+        transformIndexHtml(html: string): string {
+          const stamped = html.replace(/(\?v=)\d+\.\d+\.\d+/g, `$1${appVersion}`);
+          if (stamped.includes('name="app-version"')) {
+            return stamped.replace(
+              /<meta name="app-version" content="[^"]*"\s*\/?>/,
+              `<meta name="app-version" content="${appVersion}" />`,
+            );
+          }
+          return stamped.replace(
+            '<meta name="theme-color" content="#0d1526" />',
+            `<meta name="theme-color" content="#0d1526" />\n    <meta name="app-version" content="${appVersion}" />`,
+          );
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

@@ -473,15 +473,22 @@ export function buildTrain(
     roughness: 0.05,
     metalness: 0.18,
     depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
 
   const windshieldMat = new THREE.MeshPhysicalMaterial({
     color: 0x8bb8e8,
     transparent: true,
-    opacity: 0.22,
+    opacity: 0.18,
     roughness: 0.04,
     metalness: 0.14,
     depthWrite: false,
+    side: THREE.FrontSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
 
   const headlightsFront = new THREE.MeshStandardMaterial({
@@ -619,13 +626,13 @@ export function buildTrain(
     rightWall.receiveShadow = true;
     car.add(leftWall, rightWall);
 
-    // Specular outer window glass ribbon for live PMREM sky/city reflections!
+    // Specular outer window glass ribbon for live PMREM sky/city reflections (offset prevents Z-fighting)
     const sideGlassL = new THREE.Mesh(new THREE.PlaneGeometry(sideLen - 0.4, 0.84), glassMat);
     sideGlassL.rotation.y = -Math.PI / 2;
-    sideGlassL.position.set(-w / 2 - 0.005, bodyBottomY + 1.48, sideOffsetZ);
+    sideGlassL.position.set(-w / 2 - 0.025, bodyBottomY + 1.48, sideOffsetZ);
     const sideGlassR = new THREE.Mesh(new THREE.PlaneGeometry(sideLen - 0.4, 0.84), glassMat);
     sideGlassR.rotation.y = Math.PI / 2;
-    sideGlassR.position.set(w / 2 + 0.005, bodyBottomY + 1.48, sideOffsetZ);
+    sideGlassR.position.set(w / 2 + 0.025, bodyBottomY + 1.48, sideOffsetZ);
     car.add(sideGlassL, sideGlassR);
 
     // Double-crown roof shell
@@ -679,18 +686,18 @@ export function buildTrain(
         const leafGeo = new THREE.BoxGeometry(0.055, 1.92, 0.58);
         const lMesh = new THREE.Mesh(leafGeo, doorPanelMat);
         const rMesh = new THREE.Mesh(leafGeo, doorPanelMat);
-        const sL = new THREE.Mesh(new THREE.BoxGeometry(0.064, isJabodebek ? 0.62 : 0.16, 0.56), accentMat);
+        const sL = new THREE.Mesh(new THREE.BoxGeometry(0.072, isJabodebek ? 0.62 : 0.16, 0.56), accentMat);
         sL.position.y = isJabodebek ? -0.44 : -0.58;
-        const sR = new THREE.Mesh(new THREE.BoxGeometry(0.064, isJabodebek ? 0.62 : 0.16, 0.56), accentMat);
+        const sR = new THREE.Mesh(new THREE.BoxGeometry(0.072, isJabodebek ? 0.62 : 0.16, 0.56), accentMat);
         sR.position.y = isJabodebek ? -0.44 : -0.58;
-        const wL = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.82, 0.38), glassMat);
+        const wL = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.82, 0.38), glassMat);
         wL.position.y = 0.28;
-        const wR = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.82, 0.38), glassMat);
+        const wR = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.82, 0.38), glassMat);
         wR.position.y = 0.28;
         dLeft.add(lMesh, sL, wL);
         dRight.add(rMesh, sR, wR);
-        dLeft.position.set(side * (w / 2 + 0.015), bodyBottomY + 1.0, dz - 0.3);
-        dRight.position.set(side * (w / 2 + 0.015), bodyBottomY + 1.0, dz + 0.3);
+        dLeft.position.set(side * (w / 2 + 0.042), bodyBottomY + 1.0, dz - 0.3);
+        dRight.position.set(side * (w / 2 + 0.042), bodyBottomY + 1.0, dz + 0.3);
         car.add(dLeft, dRight);
         doors.push({ left: dLeft, right: dRight, baseLeftZ: dz - 0.3, baseRightZ: dz + 0.3 });
       });
@@ -716,11 +723,33 @@ export function buildTrain(
 
       if (isJabodebek && inkaHoodGeo && inkaRedArchGeo && inkaTeardropL && inkaTeardropR) {
         // === LRT JABODEBEK PT INKA (PHOTO 1: TS 02 / DUKUH AT) ===
-        // 1. Curved glossy black inner egg shell hood
-        const hood = new THREE.Mesh(inkaHoodGeo, darkMaskMat);
-        hood.position.set(0, bodyBottomY, -0.02);
-        hood.castShadow = !isAiCompanion;
-        noseGroup.add(hood);
+        // 1. Hollow open cab shell on player lead car so seated driver camera never clips into solid hood
+        if (isFront && !isAiCompanion) {
+          const lowerApron = new THREE.Mesh(new THREE.BoxGeometry(w - 0.12, 0.94, 1.54), darkMaskMat);
+          lowerApron.position.set(0, bodyBottomY + 0.47, 0.77);
+          lowerApron.castShadow = true;
+          const cabFloor = new THREE.Mesh(new THREE.BoxGeometry(w - 0.14, 0.12, 1.6), skirtMat);
+          cabFloor.position.set(0, bodyBottomY + 0.06, 0.74);
+          const sideCabL = new THREE.Mesh(new THREE.BoxGeometry(0.14, bodyH, 1.56), darkMaskMat);
+          sideCabL.position.set(-w / 2 + 0.07, bodyBottomY + bodyH / 2, 0.74);
+          sideCabL.castShadow = true;
+          const sideCabR = new THREE.Mesh(new THREE.BoxGeometry(0.14, bodyH, 1.56), darkMaskMat);
+          sideCabR.position.set(w / 2 - 0.07, bodyBottomY + bodyH / 2, 0.74);
+          sideCabR.castShadow = true;
+          const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.18, 0.16), darkMaskMat);
+          pillarL.position.set(-w / 2 + 0.18, bodyBottomY + 1.52, 1.54);
+          const pillarR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.18, 0.16), darkMaskMat);
+          pillarR.position.set(w / 2 - 0.18, bodyBottomY + 1.52, 1.54);
+          const roofBrow = new THREE.Mesh(new THREE.BoxGeometry(w - 0.08, 0.38, 1.66), darkMaskMat);
+          roofBrow.position.set(0, bodyBottomY + 2.24, 0.78);
+          roofBrow.castShadow = true;
+          noseGroup.add(lowerApron, cabFloor, sideCabL, sideCabR, pillarL, pillarR, roofBrow);
+        } else {
+          const hood = new THREE.Mesh(inkaHoodGeo, darkMaskMat);
+          hood.position.set(0, bodyBottomY, -0.02);
+          hood.castShadow = !isAiCompanion;
+          noseGroup.add(hood);
+        }
 
         // 2. Signature bright red C-arch boomerang collar wrapping outer edge
         const redArch = new THREE.Mesh(inkaRedArchGeo, accentMat);
@@ -815,11 +844,33 @@ export function buildTrain(
         noseGroup.add(coupler);
       } else if (hyundaiHoodGeo && hyundaiRibbonGeo && hyundaiMaskGeo) {
         // === LRT JAKARTA HYUNDAI ROTEM (PHOTO 2) ===
-        // 1. Smooth rounded white vertical capsule hood
-        const hood = new THREE.Mesh(hyundaiHoodGeo, noseWhiteMat);
-        hood.position.set(0, bodyBottomY, 0.02);
-        hood.castShadow = !isAiCompanion;
-        noseGroup.add(hood);
+        // 1. Hollow open cab shell on player lead car so driver camera sees cleanly through windshield
+        if (isFront && !isAiCompanion) {
+          const lowerApron = new THREE.Mesh(new THREE.BoxGeometry(w - 0.08, 0.94, 1.5), noseWhiteMat);
+          lowerApron.position.set(0, bodyBottomY + 0.47, 0.74);
+          lowerApron.castShadow = true;
+          const cabFloor = new THREE.Mesh(new THREE.BoxGeometry(w - 0.14, 0.12, 1.56), skirtMat);
+          cabFloor.position.set(0, bodyBottomY + 0.06, 0.72);
+          const sideCabL = new THREE.Mesh(new THREE.BoxGeometry(0.14, bodyH, 1.52), noseWhiteMat);
+          sideCabL.position.set(-w / 2 + 0.07, bodyBottomY + bodyH / 2, 0.72);
+          sideCabL.castShadow = true;
+          const sideCabR = new THREE.Mesh(new THREE.BoxGeometry(0.14, bodyH, 1.52), noseWhiteMat);
+          sideCabR.position.set(w / 2 - 0.07, bodyBottomY + bodyH / 2, 0.72);
+          sideCabR.castShadow = true;
+          const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.22, 0.18), noseWhiteMat);
+          pillarL.position.set(-w / 2 + 0.2, bodyBottomY + 1.52, 1.52);
+          const pillarR = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.22, 0.18), noseWhiteMat);
+          pillarR.position.set(w / 2 - 0.2, bodyBottomY + 1.52, 1.52);
+          const roofBrow = new THREE.Mesh(new THREE.BoxGeometry(w - 0.06, 0.42, 1.62), noseWhiteMat);
+          roofBrow.position.set(0, bodyBottomY + 2.24, 0.76);
+          roofBrow.castShadow = true;
+          noseGroup.add(lowerApron, cabFloor, sideCabL, sideCabR, pillarL, pillarR, roofBrow);
+        } else {
+          const hood = new THREE.Mesh(hyundaiHoodGeo, noseWhiteMat);
+          hood.position.set(0, bodyBottomY, 0.02);
+          hood.castShadow = !isAiCompanion;
+          noseGroup.add(hood);
+        }
 
         // 2. Signature champagne-gold/bronze curved lower cheek trim flowing under skirt!
         const bronzeApron = new THREE.Mesh(new THREE.BoxGeometry(w - 0.18, 0.42, 0.92), champagneMat);
@@ -837,10 +888,22 @@ export function buildTrain(
         ribbon.position.set(0, bodyBottomY, 1.57);
         noseGroup.add(ribbon);
 
-        // 4. Glossy black rounded trapezoid face mask
-        const faceMask = new THREE.Mesh(hyundaiMaskGeo, darkMaskMat);
-        faceMask.position.set(0, bodyBottomY, 1.46);
-        noseGroup.add(faceMask);
+        // 4. Glossy black lower face mask framing windshield without blocking player cab interior
+        if (isFront && !isAiCompanion) {
+          const maskLower = new THREE.Mesh(new THREE.BoxGeometry(w - 0.58, 0.56, 0.14), darkMaskMat);
+          maskLower.position.set(0, bodyBottomY + 0.64, 1.54);
+          const maskTop = new THREE.Mesh(new THREE.BoxGeometry(w - 0.62, 0.26, 0.14), darkMaskMat);
+          maskTop.position.set(0, bodyBottomY + 2.1, 1.54);
+          const maskL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.18, 0.14), darkMaskMat);
+          maskL.position.set(-w / 2 + 0.39, bodyBottomY + 1.48, 1.54);
+          const maskR = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.18, 0.14), darkMaskMat);
+          maskR.position.set(w / 2 - 0.39, bodyBottomY + 1.48, 1.54);
+          noseGroup.add(maskLower, maskTop, maskL, maskR);
+        } else {
+          const faceMask = new THREE.Mesh(hyundaiMaskGeo, darkMaskMat);
+          faceMask.position.set(0, bodyBottomY, 1.46);
+          noseGroup.add(faceMask);
+        }
 
         // 5. Upright wide panoramic windshield
         const windshield = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.86, 1.12), windshieldMat);
@@ -916,17 +979,17 @@ export function buildTrain(
           noseGroup.add(headlightSpotLeft, headlightSpotLeft.target, headlightSpotRight, headlightSpotRight.target);
 
           const deskGroup = new THREE.Group();
-          deskGroup.position.set(0, bodyBottomY + 0.86, 0.56);
+          deskGroup.position.set(0, bodyBottomY + 0.72, 0.84);
           const deskTop = new THREE.Mesh(
-            new THREE.BoxGeometry(w - 0.38, 0.14, 0.74),
+            new THREE.BoxGeometry(w - 0.42, 0.12, 0.68),
             new THREE.MeshStandardMaterial({ color: isJabodebek ? 0x1b2230 : 0x262f3e, roughness: 0.42, metalness: 0.25 }),
           );
-          deskTop.position.set(0, 0.06, 0);
+          deskTop.position.set(0, 0.04, 0);
           const deskBase = new THREE.Mesh(
-            new THREE.BoxGeometry(w - 0.48, 0.66, 0.56),
+            new THREE.BoxGeometry(w - 0.52, 0.56, 0.52),
             new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.65 }),
           );
-          deskBase.position.set(0, -0.32, 0.04);
+          deskBase.position.set(0, -0.28, 0.04);
           deskGroup.add(deskTop, deskBase);
 
           const screenFrame = new THREE.Mesh(
@@ -1000,7 +1063,7 @@ export function buildTrain(
               new THREE.BoxGeometry(w - 0.3, 2.18, 0.1),
               new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5 }),
             );
-            partition.position.set(0, bodyBottomY + 1.15, -1.1);
+            partition.position.set(0, bodyBottomY + 1.15, -1.42);
             noseGroup.add(partition);
           }
 

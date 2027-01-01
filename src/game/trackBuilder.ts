@@ -10,6 +10,28 @@ export interface SignalLightRef {
   redMat: THREE.MeshBasicMaterial;
 }
 
+export interface SwitchZoneRef {
+  id: string;
+  label: string;
+  stationIndex: number;
+  startS: number;
+  endS: number;
+  length: number;
+  /** 'start' means crossover sits on +s side of terminus[0]; 'end' means -s side of terminus[last] */
+  terminusSide: 'start' | 'end';
+  position: 'normal' | 'reversed';
+  bladeMeshes: THREE.Object3D[];
+  indicatorMats: THREE.MeshBasicMaterial[];
+}
+
+export interface ActiveCrossoverTraversal {
+  zoneIndex: number;
+  fromTrack: 'A' | 'B';
+  toTrack: 'A' | 'B';
+  /** +1 if crossing from startS -> endS, -1 if crossing from endS -> startS */
+  crossDir: 1 | -1;
+}
+
 export interface BuiltTrack {
   group: THREE.Group;
   centerCurve: THREE.CatmullRomCurve3;
@@ -17,6 +39,7 @@ export interface BuiltTrack {
   stationDistances: number[];
   bufferMinS: number;
   bufferMaxS: number;
+  switchZones: SwitchZoneRef[];
   getPointAndFrame: (
     s: number,
     trackLine: 'A' | 'B',
@@ -24,7 +47,17 @@ export interface BuiltTrack {
     outTangent: THREE.Vector3,
     outRight: THREE.Vector3,
   ) => void;
-  getSpeedLimitAt: (s: number) => number;
+  getPointAndFrameWithSwitch: (
+    s: number,
+    baseTrackLine: 'A' | 'B',
+    traversal: ActiveCrossoverTraversal | null,
+    outPos: THREE.Vector3,
+    outTangent: THREE.Vector3,
+    outRight: THREE.Vector3,
+  ) => void;
+  setSwitchPosition: (zoneIndex: number, position: 'normal' | 'reversed') => void;
+  getNearestSwitchZone: (s: number, maxDist?: number) => { zone: SwitchZoneRef; index: number; inside: boolean } | null;
+  getSpeedLimitAt: (s: number, switchActive?: boolean) => number;
   getGradientAt: (s: number) => number;
   signals: SignalLightRef[];
   updateSignals: (
@@ -38,7 +71,19 @@ export interface BuiltTrack {
 }
 
 export const TRACK_OFFSET = 2.6; // 5.2m center-to-center track spacing (2.45m safe gap between wide trains!)
-export const STATION_ZONE_HALF_LEN = 62; // Matches 114m curved station platforms + 10m segment margin
+export const STATION_ZONE_HALF_LEN = 62; // Matches 114m curved station platforms + margin
+export const SWITCH_ZONE_LENGTH = 48; // Smooth 48m S-curve double crossover (safe @ 25 km/h)
+export const SWITCH_SPEED_LIMIT_KMH = 25;
+
+function smoothstep01(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+function smoothstepDeriv(t: number): number {
+  if (t <= 0 || t >= 1) return 0;
+  return 6 * t * (1 - t);
+}
 
 /** Tapered precast T-shaped pier cap silhouette matching LRT Jabodebek real viaducts */
 function createTaperedPierCapGeometry(): THREE.ExtrudeGeometry {
@@ -65,8 +110,7 @@ function createTaperedPierCapGeometry(): THREE.ExtrudeGeometry {
 export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack): BuiltTrack {
   const group = new THREE.Group();
 
-  // Build spline control points with extended straight overrun tails (88m each end!)
-  // so a 6-car 100.8m train NEVER hangs off the spline or clips terminus buffer stops!
+  // Build spline control points with extended straight overrun tails (88m each end)
   const controlPoints: THREE.Vector3[] = [];
   const rawPts: THREE.Vector3[] = route.stations.map((st) => new THREE.Vector3(st.x, st.y, st.z));
   const startDir = new THREE.Vector3().subVectors(rawPts[1], rawPts[0]);
@@ -100,7 +144,7 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
   controlPoints.push(lastPt.clone().addScaledVector(endDir, 40));
   controlPoints.push(lastPt.clone().addScaledVector(endDir, 88));
 
-  // Centripetal Catmull-Rom prevents loops, cusps, and pinching on uneven station spacings!
+  // Centripetal Catmull-Rom prevents loops, cusps, and pinching on uneven station spacings
   const centerCurve = new THREE.CatmullRomCurve3(controlPoints, false, 'centripetal', 0.5);
   const totalLength = centerCurve.getLength();
 
@@ -121,7 +165,6 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     return (bestIdx / samples) * totalLength;
   });
 
-  // Safe buffer stop positions far outside terminus station centers!
   const bufferMinS = 14;
   const bufferMaxS = totalLength - 14;
 
@@ -132,33 +175,50 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     return false;
   };
 
-  // PBR Materials
+  // PBR Materials with polygonOffset to eliminate coplanar Z-fighting across long elevated corridors!
   const concreteMat = new THREE.MeshStandardMaterial({
     map: textures.concreteMap,
     bumpMap: textures.concreteBump,
-    bumpScale: 0.08,
+    bumpScale: 0.06,
     roughness: 0.84,
     metalness: 0.05,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
   });
   const darkConcreteMat = new THREE.MeshStandardMaterial({
     color: 0x767f89,
     roughness: 0.9,
     metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
   });
   const barrierMat = new THREE.MeshStandardMaterial({
     map: textures.noiseBarrierMap,
     roughness: 0.72,
     metalness: 0.25,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
   });
   const railMat = new THREE.MeshStandardMaterial({
     color: 0xb0bcc8,
-    metalness: 0.92,
-    roughness: 0.22,
+    metalness: 0.9,
+    roughness: 0.24,
+  });
+  const switchBladeMat = new THREE.MeshStandardMaterial({
+    color: 0xdbeafe,
+    metalness: 0.94,
+    roughness: 0.2,
   });
   const sleeperMat = new THREE.MeshStandardMaterial({
     color: 0x5c6672,
     roughness: 0.86,
     metalness: 0.06,
+    polygonOffset: true,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 2,
   });
   const thirdRailCoverMat = new THREE.MeshStandardMaterial({
     color: 0xeab308,
@@ -166,39 +226,37 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     metalness: 0.1,
   });
 
-  // 6m chords with 0.42m overlap keep inner/outer curved rails & viaduct deck silky smooth without gaps or kinks!
+  // Clean 6m chords with minimal overlap + alternating micro Y offset => ZERO coplanar Z-fighting flicker!
   const segLen = 6;
   const segCount = Math.ceil(totalLength / segLen);
   const up = new THREE.Vector3(0, 1, 0);
 
-  // Authentic precast U-girder cross-section components!
-  const deckBaseGeo = new THREE.BoxGeometry(9.6, 0.92, segLen + 0.42);
+  const deckBaseGeo = new THREE.BoxGeometry(9.6, 0.92, segLen + 0.08);
   const deckBaseInst = new THREE.InstancedMesh(deckBaseGeo, concreteMat, segCount);
   deckBaseInst.receiveShadow = true;
 
-  const centerWalkGeo = new THREE.BoxGeometry(1.05, 0.42, segLen + 0.42);
+  const centerWalkGeo = new THREE.BoxGeometry(1.05, 0.34, segLen + 0.06);
   const centerWalkInst = new THREE.InstancedMesh(centerWalkGeo, darkConcreteMat, segCount);
 
-  // Sloped U-girder side webs (outer flange walls!)
-  const uWingGeo = new THREE.BoxGeometry(0.46, 1.32, segLen + 0.40);
+  const uWingGeo = new THREE.BoxGeometry(0.46, 1.32, segLen + 0.08);
   const uWingInst = new THREE.InstancedMesh(uWingGeo, concreteMat, segCount * 2);
 
-  // Vertical louvered noise barriers (ONLY outside stations to prevent clipping!)
-  const barrierGeo = new THREE.BoxGeometry(0.22, 1.38, segLen + 0.24);
+  const barrierGeo = new THREE.BoxGeometry(0.22, 1.38, segLen + 0.06);
   const barrierInst = new THREE.InstancedMesh(barrierGeo, barrierMat, segCount * 2);
 
-  // Expansion joint dark seam markers every 30m
+  // Expansion joint dark seam markers seated cleanly below railbed without fighting top deck slab
   const jointCount = Math.floor(totalLength / 30);
-  const jointGeo = new THREE.BoxGeometry(9.72, 0.96, 0.16);
-  const jointInst = new THREE.InstancedMesh(jointGeo, new THREE.MeshStandardMaterial({ color: 0x262d38, roughness: 0.9 }), jointCount);
+  const jointGeo = new THREE.BoxGeometry(9.78, 0.86, 0.18);
+  const jointMat = new THREE.MeshStandardMaterial({ color: 0x262d38, roughness: 0.92 });
+  const jointInst = new THREE.InstancedMesh(jointGeo, jointMat, jointCount);
 
-  // Steel rails & 750V DC third rail shrouds
-  const railGeo = new THREE.BoxGeometry(0.11, 0.18, segLen + 0.42);
+  // Steel rails & 750V DC third rail shrouds with tight butt joints (no Z-fighting flash!)
+  const railGeo = new THREE.BoxGeometry(0.11, 0.18, segLen + 0.04);
   const railInst = new THREE.InstancedMesh(railGeo, railMat, segCount * 4);
-  const thirdRailGeo = new THREE.BoxGeometry(0.16, 0.2, segLen + 0.42);
+  const thirdRailGeo = new THREE.BoxGeometry(0.16, 0.2, segLen + 0.04);
   const thirdRailInst = new THREE.InstancedMesh(thirdRailGeo, thirdRailCoverMat, segCount * 2);
 
-  // Concrete piers spaced every 30m (matching real LRT Jabodebek span length!)
+  // Concrete piers spaced every 30m
   const pierSpacing = 30;
   const pierCount = Math.ceil(totalLength / pierSpacing) + 1;
   const pierGeo = new THREE.CylinderGeometry(1.1, 1.38, 1, 12);
@@ -213,6 +271,46 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
   const sleeperGeo = new THREE.BoxGeometry(2.35, 0.12, 0.36);
   const sleeperInst = new THREE.InstancedMesh(sleeperGeo, sleeperMat, sleeperCount * 2);
 
+  // Compute real double-crossover switch zones outside BOTH termini (e.g. Pegangsaan Dua +64..+112m)
+  const switchZoneSpecs: Array<{
+    id: string;
+    label: string;
+    stationIndex: number;
+    startS: number;
+    endS: number;
+    terminusSide: 'start' | 'end';
+  }> = [];
+  const startSw = stationDistances[0] + 64;
+  if (startSw + SWITCH_ZONE_LENGTH < stationDistances[1] - STATION_ZONE_HALF_LEN - 12) {
+    switchZoneSpecs.push({
+      id: `${route.stations[0].id}_wesel`,
+      label: `Wesel ${route.stations[0].shortName}`,
+      stationIndex: 0,
+      startS: startSw,
+      endS: startSw + SWITCH_ZONE_LENGTH,
+      terminusSide: 'start',
+    });
+  }
+  const lastIdx = route.stations.length - 1;
+  const endSw = stationDistances[lastIdx] - 64 - SWITCH_ZONE_LENGTH;
+  if (endSw > stationDistances[lastIdx - 1] + STATION_ZONE_HALF_LEN + 12) {
+    switchZoneSpecs.push({
+      id: `${route.stations[lastIdx].id}_wesel`,
+      label: `Wesel ${route.stations[lastIdx].shortName}`,
+      stationIndex: lastIdx,
+      startS: endSw,
+      endS: endSw + SWITCH_ZONE_LENGTH,
+      terminusSide: 'end',
+    });
+  }
+
+  const isInsideSwitch = (s: number): boolean => {
+    for (const sw of switchZoneSpecs) {
+      if (s >= sw.startS - 1 && s <= sw.endS + 1) return true;
+    }
+    return false;
+  };
+
   const dummy = new THREE.Object3D();
   const pos = new THREE.Vector3();
   const tan = new THREE.Vector3();
@@ -226,22 +324,32 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     centerCurve.getTangentAt(u, tan).normalize();
     right.crossVectors(tan, up).normalize();
     const inStation = isInsideStation(sMid);
+    const inSwitch = isInsideSwitch(sMid);
+    const alt = i % 2 === 0 ? 0 : -0.012; // Break coplanar depth overlap on adjacent chords
+    const altRail = i % 2 === 0 ? 0 : -0.002;
 
     // U-girder lower slab
-    dummy.position.set(pos.x, pos.y - 0.46, pos.z);
+    dummy.position.set(pos.x, pos.y - 0.46 + alt, pos.z);
     target.copy(dummy.position).add(tan);
     dummy.lookAt(target);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     deckBaseInst.setMatrixAt(i, dummy.matrix);
 
-    // Central cable trough & emergency walkway divider between Track A & B
-    dummy.position.set(pos.x, pos.y + 0.19, pos.z);
-    target.copy(dummy.position).add(tan);
-    dummy.lookAt(target);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    centerWalkInst.setMatrixAt(i, dummy.matrix);
+    // Central cable trough & emergency walkway (suppressed inside switch crossover apron so rails stay crisp & clear!)
+    if (inSwitch) {
+      dummy.position.set(0, -100, 0);
+      dummy.scale.set(0.001, 0.001, 0.001);
+      dummy.updateMatrix();
+      centerWalkInst.setMatrixAt(i, dummy.matrix);
+    } else {
+      dummy.position.set(pos.x, pos.y + 0.13 + alt * 0.5, pos.z);
+      target.copy(dummy.position).add(tan);
+      dummy.lookAt(target);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      centerWalkInst.setMatrixAt(i, dummy.matrix);
+    }
 
     // Outer U-girder side webs + acoustic barriers (HIDDEN inside station zones!)
     [-1, 1].forEach((side, idx) => {
@@ -252,8 +360,7 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
         uWingInst.setMatrixAt(i * 2 + idx, dummy.matrix);
         barrierInst.setMatrixAt(i * 2 + idx, dummy.matrix);
       } else {
-        // Sloped outer wing of precast U-girder
-        dummy.position.set(pos.x + right.x * side * 4.66, pos.y + 0.12, pos.z + right.z * side * 4.66);
+        dummy.position.set(pos.x + right.x * side * 4.66, pos.y + 0.12 + alt, pos.z + right.z * side * 4.66);
         target.copy(dummy.position).add(tan);
         dummy.lookAt(target);
         dummy.rotateZ(side * -0.18);
@@ -261,8 +368,7 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
         dummy.updateMatrix();
         uWingInst.setMatrixAt(i * 2 + idx, dummy.matrix);
 
-        // Louvered vertical acoustic noise barrier wall
-        dummy.position.set(pos.x + right.x * side * 4.86, pos.y + 1.06, pos.z + right.z * side * 4.86);
+        dummy.position.set(pos.x + right.x * side * 4.86, pos.y + 1.06 + alt, pos.z + right.z * side * 4.86);
         target.copy(dummy.position).add(tan);
         dummy.lookAt(target);
         dummy.scale.set(1, 1, 1);
@@ -273,7 +379,7 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
 
     // Twin standard gauge steel rails (1.435m => ±0.7175m)
     [-TRACK_OFFSET - 0.72, -TRACK_OFFSET + 0.72, TRACK_OFFSET - 0.72, TRACK_OFFSET + 0.72].forEach((off, idx) => {
-      dummy.position.set(pos.x + right.x * off, pos.y + 0.14, pos.z + right.z * off);
+      dummy.position.set(pos.x + right.x * off, pos.y + 0.145 + altRail, pos.z + right.z * off);
       target.copy(dummy.position).add(tan);
       dummy.lookAt(target);
       dummy.scale.set(1, 1, 1);
@@ -281,15 +387,22 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
       railInst.setMatrixAt(i * 4 + idx, dummy.matrix);
     });
 
-    // 750V DC third rail shroud mounted on the INNER center-trough edge inside stations (away from passenger gaps!)
+    // 750V DC third rail shroud (gapped cleanly at switch frog crossovers to avoid clipping crossing trains!)
     [-1, 1].forEach((side, idx) => {
-      const thirdOff = inStation ? side * 0.92 : side * (TRACK_OFFSET + 1.15);
-      dummy.position.set(pos.x + right.x * thirdOff, pos.y + 0.24, pos.z + right.z * thirdOff);
-      target.copy(dummy.position).add(tan);
-      dummy.lookAt(target);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      thirdRailInst.setMatrixAt(i * 2 + idx, dummy.matrix);
+      if (inSwitch) {
+        dummy.position.set(0, -100, 0);
+        dummy.scale.set(0.001, 0.001, 0.001);
+        dummy.updateMatrix();
+        thirdRailInst.setMatrixAt(i * 2 + idx, dummy.matrix);
+      } else {
+        const thirdOff = inStation ? side * 0.92 : side * (TRACK_OFFSET + 1.15);
+        dummy.position.set(pos.x + right.x * thirdOff, pos.y + 0.24 + altRail, pos.z + right.z * thirdOff);
+        target.copy(dummy.position).add(tan);
+        dummy.lookAt(target);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        thirdRailInst.setMatrixAt(i * 2 + idx, dummy.matrix);
+      }
     });
   }
 
@@ -297,7 +410,7 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     const s = Math.min(totalLength - 0.5, (j + 1) * 30);
     centerCurve.getPointAt(s / totalLength, pos);
     centerCurve.getTangentAt(s / totalLength, tan).normalize();
-    dummy.position.set(pos.x, pos.y - 0.45, pos.z);
+    dummy.position.set(pos.x, pos.y - 0.50, pos.z);
     target.copy(dummy.position).add(tan);
     dummy.lookAt(target);
     dummy.scale.set(1, 1, 1);
@@ -331,14 +444,28 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     centerCurve.getPointAt(s / totalLength, pos);
     centerCurve.getTangentAt(s / totalLength, tan).normalize();
     right.crossVectors(tan, up).normalize();
-    [-TRACK_OFFSET, TRACK_OFFSET].forEach((off, idx) => {
-      dummy.position.set(pos.x + right.x * off, pos.y + 0.04, pos.z + right.z * off);
+    if (isInsideSwitch(s)) {
+      // Wide shared timber/concrete crossover ties spanning both tracks seamlessly
+      dummy.position.set(pos.x, pos.y + 0.035, pos.z);
       target.copy(dummy.position).add(tan);
       dummy.lookAt(target);
-      dummy.scale.set(1, 1, 1);
+      dummy.scale.set(3.25, 1, 1.15);
       dummy.updateMatrix();
-      sleeperInst.setMatrixAt(i * 2 + idx, dummy.matrix);
-    });
+      sleeperInst.setMatrixAt(i * 2, dummy.matrix);
+      dummy.position.set(0, -100, 0);
+      dummy.scale.set(0.001, 0.001, 0.001);
+      dummy.updateMatrix();
+      sleeperInst.setMatrixAt(i * 2 + 1, dummy.matrix);
+    } else {
+      [-TRACK_OFFSET, TRACK_OFFSET].forEach((off, idx) => {
+        dummy.position.set(pos.x + right.x * off, pos.y + 0.04, pos.z + right.z * off);
+        target.copy(dummy.position).add(tan);
+        dummy.lookAt(target);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        sleeperInst.setMatrixAt(i * 2 + idx, dummy.matrix);
+      });
+    }
   }
 
   [deckBaseInst, centerWalkInst, uWingInst, barrierInst, jointInst, railInst, thirdRailInst, pierInst, pierCapInst, sleeperInst].forEach((im) => {
@@ -347,7 +474,7 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     group.add(im);
   });
 
-  // Buffer stops placed safely OUTSIDE terminus stations (never inside the platform!)
+  // Buffer stops placed safely OUTSIDE terminus stations
   const addBufferStop = (sPos: number) => {
     const u = THREE.MathUtils.clamp(sPos / totalLength, 0.002, 0.998);
     centerCurve.getPointAt(u, pos);
@@ -369,34 +496,145 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
   addBufferStop(bufferMinS);
   addBufferStop(bufferMaxS);
 
-  // Crossover switch ties seated flush to railhead height right outside terminus stations
-  const addTerminusCrossover = (sPos: number) => {
-    const u = THREE.MathUtils.clamp(sPos / totalLength, 0.01, 0.99);
-    centerCurve.getPointAt(u, pos);
-    centerCurve.getTangentAt(u, tan).normalize();
-    const xOver = new THREE.Group();
-    xOver.position.copy(pos);
-    xOver.lookAt(pos.clone().add(tan));
-    const spanLen = 22;
-    const angle = Math.atan2(TRACK_OFFSET * 2, spanLen);
-    const diagLen = Math.hypot(TRACK_OFFSET * 2, spanLen);
-    const diagGeo = new THREE.BoxGeometry(0.12, 0.16, diagLen);
-    const diag1 = new THREE.Mesh(diagGeo, railMat);
-    diag1.position.set(0, 0.145, 0);
-    diag1.rotation.y = angle;
-    const diag2 = new THREE.Mesh(diagGeo, railMat);
-    diag2.position.set(0, 0.145, 0);
-    diag2.rotation.y = -angle;
-    // Grounded concrete crossover apron pad sitting flush on viaduct slab
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(TRACK_OFFSET * 2 + 1.8, 0.09, spanLen + 1.2), sleeperMat);
-    pad.position.set(0, 0.045, 0);
-    xOver.add(pad, diag1, diag2);
-    group.add(xOver);
-  };
-  addTerminusCrossover(stationDistances[0] + 74);
-  addTerminusCrossover(stationDistances[stationDistances.length - 1] - 74);
+  // Build TRUE 3D S-Curve Double-Crossover Railway Switches (Wesel) with Animated Point Blades & Aspect Lamps!
+  const switchZones: SwitchZoneRef[] = [];
+  const swMastMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.65, roughness: 0.4 });
+  const swBoxMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.25 });
 
-  // Dual-direction Block Signal Masts placed outside station zones on both outer viaduct rims
+  switchZoneSpecs.forEach((spec) => {
+    const swGroup = new THREE.Group();
+    const bladeMeshes: THREE.Object3D[] = [];
+    const indicatorMats: THREE.MeshBasicMaterial[] = [];
+
+    // Two exact S-curve turnout routes: A -> B and B -> A
+    ([
+      { from: TRACK_OFFSET, to: -TRACK_OFFSET },
+      { from: -TRACK_OFFSET, to: TRACK_OFFSET },
+    ] as const).forEach(({ from, to }) => {
+      [-0.72, 0.72].forEach((gaugeOff) => {
+        const pts: THREE.Vector3[] = [];
+        const steps = 22;
+        for (let k = 0; k <= steps; k++) {
+          const t = k / steps;
+          const sCur = spec.startS + t * SWITCH_ZONE_LENGTH;
+          const uCur = THREE.MathUtils.clamp(sCur / totalLength, 0.001, 0.999);
+          centerCurve.getPointAt(uCur, pos);
+          centerCurve.getTangentAt(uCur, tan).normalize();
+          right.crossVectors(tan, up).normalize();
+          const lat = THREE.MathUtils.lerp(from, to, smoothstep01(t)) + gaugeOff;
+          pts.push(new THREE.Vector3(pos.x + right.x * lat, pos.y + 0.148, pos.z + right.z * lat));
+        }
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const railTube = new THREE.TubeGeometry(curve, 24, 0.06, 6, false);
+        const railMesh = new THREE.Mesh(railTube, railMat);
+        swGroup.add(railMesh);
+      });
+    });
+
+    // Animated switch point blades (4 blades, 2 at each end of the crossover!) + yellow point motor boxes
+    [spec.startS + 1.5, spec.endS - 1.5].forEach((bladeS, endIdx) => {
+      const uB = THREE.MathUtils.clamp(bladeS / totalLength, 0.001, 0.999);
+      centerCurve.getPointAt(uB, pos);
+      centerCurve.getTangentAt(uB, tan).normalize();
+      right.crossVectors(tan, up).normalize();
+      const dirSign = endIdx === 0 ? 1 : -1;
+
+      [-TRACK_OFFSET, TRACK_OFFSET].forEach((laneOff, laneIdx) => {
+        const bladePivot = new THREE.Group();
+        bladePivot.position.set(pos.x + right.x * laneOff, pos.y + 0.165, pos.z + right.z * laneOff);
+        bladePivot.lookAt(bladePivot.position.clone().addScaledVector(tan, dirSign));
+        bladePivot.userData.baseRotY = bladePivot.rotation.y;
+        bladePivot.userData.swingSign = laneIdx === 0 ? -dirSign : dirSign;
+        const bladeBar = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.13, 3.8), switchBladeMat);
+        bladeBar.position.set(0, 0, 1.9);
+        bladePivot.add(bladeBar);
+        swGroup.add(bladePivot);
+        bladeMeshes.push(bladePivot);
+      });
+
+      // Point machine electric motor housing beside outer track edge
+      const motor = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.36, 0.85), swBoxMat);
+      motor.position.set(pos.x + right.x * 4.15, pos.y + 0.22, pos.z + right.z * 4.15);
+      motor.lookAt(motor.position.clone().add(tan));
+      swGroup.add(motor);
+    });
+
+    // Dual trackside Switch Aspect Indicator Lamps (Green = Lurus, Amber/Yellow = Belok Wesel)
+    [spec.startS - 3, spec.endS + 3].forEach((sigS, idx) => {
+      const uL = THREE.MathUtils.clamp(sigS / totalLength, 0.001, 0.999);
+      centerCurve.getPointAt(uL, pos);
+      centerCurve.getTangentAt(uL, tan).normalize();
+      right.crossVectors(tan, up).normalize();
+      const sideX = idx === 0 ? 4.45 : -4.45;
+      const g = new THREE.Group();
+      g.position.set(pos.x + right.x * sideX, pos.y + 0.1, pos.z + right.z * sideX);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.08, 2.35, 8), swMastMat);
+      pole.position.y = 1.18;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.26), swMastMat);
+      head.position.y = 2.4;
+      const indMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+      const bulb1 = new THREE.Mesh(new THREE.CircleGeometry(0.11, 10), indMat);
+      bulb1.position.set(0, 2.4, 0.14);
+      const bulb2 = new THREE.Mesh(new THREE.CircleGeometry(0.11, 10), indMat);
+      bulb2.position.set(0, 2.4, -0.14);
+      bulb2.rotation.y = Math.PI;
+      head.add(bulb1, bulb2);
+      g.lookAt(g.position.clone().add(tan));
+      g.add(pole, head);
+      swGroup.add(g);
+      indicatorMats.push(indMat);
+    });
+
+    group.add(swGroup);
+    switchZones.push({
+      id: spec.id,
+      label: spec.label,
+      stationIndex: spec.stationIndex,
+      startS: spec.startS,
+      endS: spec.endS,
+      length: SWITCH_ZONE_LENGTH,
+      terminusSide: spec.terminusSide,
+      position: 'normal',
+      bladeMeshes,
+      indicatorMats,
+    });
+  });
+
+  const setSwitchPosition = (zoneIndex: number, position: 'normal' | 'reversed') => {
+    const sw = switchZones[zoneIndex];
+    if (!sw) return;
+    sw.position = position;
+    const isRev = position === 'reversed';
+    sw.indicatorMats.forEach((m) => m.color.setHex(isRev ? 0xf59e0b : 0x22c55e));
+    sw.bladeMeshes.forEach((blade) => {
+      const base = Number(blade.userData.baseRotY || 0);
+      const sgn = Number(blade.userData.swingSign || 1);
+      blade.rotation.y = base + (isRev ? sgn * 0.16 : 0);
+    });
+  };
+
+  const getNearestSwitchZone = (
+    s: number,
+    maxDist = 140,
+  ): { zone: SwitchZoneRef; index: number; inside: boolean } | null => {
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    let bestInside = false;
+    for (let i = 0; i < switchZones.length; i++) {
+      const z = switchZones[i];
+      const inside = s >= z.startS && s <= z.endS;
+      const dist = inside ? 0 : Math.min(Math.abs(s - z.startS), Math.abs(s - z.endS));
+      if (dist <= maxDist && dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+        bestInside = inside;
+      }
+    }
+    if (bestIdx < 0) return null;
+    return { zone: switchZones[bestIdx], index: bestIdx, inside: bestInside };
+  };
+
+  // Dual-direction Block Signal Masts placed outside station & switch zones
   const signals: SignalLightRef[] = [];
   const mastMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.45 });
   const housingMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 });
@@ -405,7 +643,7 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
   const bulbGeo = new THREE.CircleGeometry(0.12, 12);
 
   for (let s = 180; s < totalLength - 180; s += 260) {
-    if (isInsideStation(s)) continue;
+    if (isInsideStation(s) || isInsideSwitch(s)) continue;
     const u = s / totalLength;
     centerCurve.getPointAt(u, pos);
     centerCurve.getTangentAt(u, tan).normalize();
@@ -415,7 +653,6 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
       const signX = side === 'A' ? 1 : -1;
       const sigGroup = new THREE.Group();
       sigGroup.position.set(pos.x + right.x * signX * 4.68, pos.y + 0.3, pos.z + right.z * signX * 4.68);
-      // Track A signals face oncoming forward trains (-tan); Track B signals face reverse trains (+tan)
       sigGroup.lookAt(
         side === 'A'
           ? sigGroup.position.clone().sub(tan)
@@ -462,10 +699,67 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     outPos.y += 0.22;
   };
 
+  /**
+   * Computes exact rail position & C1-smooth tangent across an active double-crossover S-curve wesel.
+   * Guarantees zero teleporting, zero lateral clipping, and authentic per-car snaking over switch blades!
+   */
+  const getPointAndFrameWithSwitch = (
+    s: number,
+    baseTrackLine: 'A' | 'B',
+    traversal: ActiveCrossoverTraversal | null,
+    outPos: THREE.Vector3,
+    outTangent: THREE.Vector3,
+    outRight: THREE.Vector3,
+  ) => {
+    if (!traversal) {
+      getPointAndFrame(s, baseTrackLine, outPos, outTangent, outRight);
+      return;
+    }
+    const sw = switchZones[traversal.zoneIndex];
+    if (!sw) {
+      getPointAndFrame(s, baseTrackLine, outPos, outTangent, outRight);
+      return;
+    }
+    const clampedS = THREE.MathUtils.clamp(s, 0.5, totalLength - 0.5);
+    const u = clampedS / totalLength;
+    centerCurve.getPointAt(u, outPos);
+    centerCurve.getTangentAt(u, outTangent).normalize();
+    outRight.crossVectors(outTangent, up).normalize();
+
+    const fromOff = traversal.fromTrack === 'A' ? TRACK_OFFSET : -TRACK_OFFSET;
+    const toOff = traversal.toTrack === 'A' ? TRACK_OFFSET : -TRACK_OFFSET;
+    const rawT = (clampedS - sw.startS) / sw.length;
+    const prog = traversal.crossDir === 1 ? rawT : 1 - rawT;
+
+    let laneOff = fromOff;
+    let dLatDs = 0;
+    if (prog <= 0) {
+      laneOff = fromOff;
+    } else if (prog >= 1) {
+      laneOff = toOff;
+    } else {
+      const alpha = smoothstep01(prog);
+      laneOff = THREE.MathUtils.lerp(fromOff, toOff, alpha);
+      const dProgDs = traversal.crossDir / sw.length;
+      dLatDs = (toOff - fromOff) * smoothstepDeriv(prog) * dProgDs;
+    }
+
+    outPos.x += outRight.x * laneOff;
+    outPos.z += outRight.z * laneOff;
+    outPos.y += 0.22;
+
+    if (Math.abs(dLatDs) > 1e-5) {
+      outTangent.x += outRight.x * dLatDs;
+      outTangent.z += outRight.z * dLatDs;
+      outTangent.normalize();
+      outRight.crossVectors(outTangent, up).normalize();
+    }
+  };
+
   const _tan0 = new THREE.Vector3();
   const _tan1 = new THREE.Vector3();
 
-  const getSpeedLimitAt = (s: number): number => {
+  const getSpeedLimitAt = (s: number, switchActive = false): number => {
     let idx = 0;
     for (let i = 0; i < stationDistances.length - 1; i++) {
       if (s >= stationDistances[i]) idx = i;
@@ -474,7 +768,7 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     const next = route.stations[Math.min(route.stations.length - 1, idx + 1)];
     let limit = Math.min(st.segmentSpeedLimit, next.segmentSpeedLimit);
 
-    // Sample curvature using constant world meters (±14m) regardless of route length
+    // Sample curvature using constant world meters (±14m)
     const du = Math.min(0.02, 14 / Math.max(100, totalLength));
     const u = THREE.MathUtils.clamp(s / totalLength, du, 1 - du);
     centerCurve.getTangentAt(u - du, _tan0);
@@ -485,6 +779,9 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
 
     for (const sd of stationDistances) {
       if (Math.abs(s - sd) < 62) limit = Math.min(limit, 40);
+    }
+    if (switchActive || switchZones.some((z) => z.position === 'reversed' && s >= z.startS - 18 && s <= z.endS + 18)) {
+      limit = Math.min(limit, SWITCH_SPEED_LIMIT_KMH);
     }
     return Math.round(limit);
   };
@@ -540,7 +837,11 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     stationDistances,
     bufferMinS,
     bufferMaxS,
+    switchZones,
     getPointAndFrame,
+    getPointAndFrameWithSwitch,
+    setSwitchPosition,
+    getNearestSwitchZone,
     getSpeedLimitAt,
     getGradientAt,
     signals,
