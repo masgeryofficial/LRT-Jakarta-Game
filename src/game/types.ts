@@ -24,6 +24,23 @@ export type CameraMode =
   | 'interior'
   | 'free';
 
+export type PassengerSeatPreset =
+  | 'window_left'
+  | 'window_right'
+  | 'seat_aisle'
+  | 'standing_center'
+  | 'gangway';
+
+export type ChallengeDifficulty = 'easy' | 'normal' | 'hard' | 'expert';
+
+export type TrainingModuleId =
+  | 'accel_brake'
+  | 'speed_control'
+  | 'precision_stop'
+  | 'door_procedure'
+  | 'curve_tsr'
+  | 'signal_emergency';
+
 export type GameModeId =
   | 'career'
   | 'free_drive'
@@ -53,6 +70,8 @@ export type LandmarkType =
   | 'cibubur'
   | 'kelapa_gading'
   | 'velodrome'
+  | 'matraman'
+  | 'proklamasi'
   | 'manggarai'
   | 'none';
 
@@ -61,11 +80,11 @@ export interface StationDef {
   name: string;
   shortName: string;
   code: string;
-  /** World X coordinate (meters, compressed scale) */
+  /** World X coordinate (meters, calibrated simulation corridor) */
   x: number;
   /** Viaduct deck elevation Y (meters above road y=0) */
   y: number;
-  /** World Z coordinate (meters, compressed scale) */
+  /** World Z coordinate (meters, calibrated simulation corridor) */
   z: number;
   /** Suggested real-world cumulative km for display */
   realKm: number;
@@ -136,6 +155,7 @@ export interface GraphicsSettings {
   npcDensity: number;
   drawDistance: number;
   pixelRatioCap: number;
+  environmentComplexity: number;
 }
 
 export interface AudioSettings {
@@ -157,7 +177,13 @@ export interface ControlSettings {
 export interface SaveProgress {
   completedTrips: number;
   totalKm: number;
+  xp: number;
+  driverLevel: number;
   bestScoreByKey: Record<string, number>;
+  challengeBestByDifficulty: Record<ChallengeDifficulty, number>;
+  unlockedCareerMissions: string[];
+  completedTutorialStages: number;
+  trainingBestByModule: Record<string, number>;
   careerRank: string;
   unlockedBadges: string[];
   recentTrips: Array<{
@@ -184,6 +210,42 @@ export interface SessionConfig {
   timeHour: number; // 0..24
   drivingMode: DrivingMode;
   trackLine: 'A' | 'B';
+  challengeDifficulty?: ChallengeDifficulty;
+  careerMissionId?: string;
+  trainingModuleId?: TrainingModuleId;
+}
+
+export interface MissionObjectiveView {
+  id: string;
+  label: string;
+  done: boolean;
+  failed?: boolean;
+  points?: number;
+}
+
+export interface TutorialStageView {
+  step: number;
+  total: number;
+  title: string;
+  instruction: string;
+  hint: string;
+  completed: boolean;
+}
+
+export interface TrainingCheckView {
+  id: string;
+  label: string;
+  passed: boolean;
+  failed?: boolean;
+}
+
+export interface TrainingStateView {
+  moduleId: TrainingModuleId;
+  moduleTitle: string;
+  objectiveText: string;
+  checks: TrainingCheckView[];
+  competencyScore: number;
+  lastError: { reason: string; fix: string; seq: number } | null;
 }
 
 export interface TelemetrySnapshot {
@@ -231,6 +293,9 @@ export interface TelemetrySnapshot {
   punctualitySeconds: number; // + late, - early
   cameraMode: CameraMode;
   cameraOffsetActive: boolean;
+  passengerCarIndex: number;
+  passengerCarCount: number;
+  passengerSeatPreset: PassengerSeatPreset;
   gradientPercent: number;
   curveRadiusHint: string;
   activeAlert: string | null;
@@ -245,6 +310,14 @@ export interface TelemetrySnapshot {
   psdAligned: boolean;
   aiTrainDistanceM: number;
   aiTrainMode: 'side_by_side' | 'oncoming' | 'away';
+  modeId: GameModeId;
+  challengeDifficulty?: ChallengeDifficulty;
+  missionActiveTitle: string | null;
+  missionCountdownSeconds: number | null;
+  missionObjectives: MissionObjectiveView[];
+  lastPointAward: { points: number; label: string; seq: number } | null;
+  tutorialStage: TutorialStageView | null;
+  trainingState: TrainingStateView | null;
 }
 
 export interface MissionResult {
@@ -253,6 +326,7 @@ export interface MissionResult {
   routeName: string;
   trainName: string;
   modeName: string;
+  modeId: GameModeId;
   stopsCompleted: number;
   avgStopErrorMeters: number;
   overspeedEvents: number;
@@ -261,26 +335,40 @@ export interface MissionResult {
   distanceKm: number;
   durationSeconds: number;
   badgeUnlocked?: string;
+  xpEarned?: number;
+  difficulty?: ChallengeDifficulty;
+  careerMissionTitle?: string;
+  trainingReport?: {
+    moduleTitle: string;
+    competencyScore: number;
+    passedCount: number;
+    totalChecks: number;
+    strengths: string[];
+    improvements: string[];
+    errorsEncountered: Array<{ reason: string; fix: string }>;
+  };
 }
 
 export const GRAPHICS_PRESETS: Record<GraphicsQuality, GraphicsSettings> = {
   low: {
     quality: 'low',
     shadows: false,
-    rainParticles: 350,
-    trafficDensity: 0.45,
+    rainParticles: 320,
+    trafficDensity: 0.42,
     npcDensity: 0.45,
-    drawDistance: 900,
+    drawDistance: 950,
     pixelRatioCap: 1.0,
+    environmentComplexity: 0.5,
   },
   medium: {
     quality: 'medium',
     shadows: true,
-    rainParticles: 700,
+    rainParticles: 650,
     trafficDensity: 0.72,
-    npcDensity: 0.7,
-    drawDistance: 1300,
+    npcDensity: 0.72,
+    drawDistance: 1450,
     pixelRatioCap: 1.35,
+    environmentComplexity: 0.78,
   },
   high: {
     quality: 'high',
@@ -288,8 +376,9 @@ export const GRAPHICS_PRESETS: Record<GraphicsQuality, GraphicsSettings> = {
     rainParticles: 1100,
     trafficDensity: 1.0,
     npcDensity: 1.0,
-    drawDistance: 1750,
+    drawDistance: 1950,
     pixelRatioCap: 1.75,
+    environmentComplexity: 1.0,
   },
   ultra: {
     quality: 'ultra',
@@ -297,8 +386,9 @@ export const GRAPHICS_PRESETS: Record<GraphicsQuality, GraphicsSettings> = {
     rainParticles: 1650,
     trafficDensity: 1.25,
     npcDensity: 1.25,
-    drawDistance: 2300,
+    drawDistance: 2550,
     pixelRatioCap: 2.0,
+    environmentComplexity: 1.25,
   },
 };
 
@@ -311,6 +401,21 @@ export const CAMERA_LABELS: Record<CameraMode, string> = {
   passenger: 'Penumpang',
   interior: 'Interior Gerbong',
   free: 'Kamera Bebas',
+};
+
+export const PASSENGER_PRESET_LABELS: Record<PassengerSeatPreset, string> = {
+  window_left: 'Jendela Kiri',
+  window_right: 'Jendela Kanan',
+  seat_aisle: 'Kursi Penumpang',
+  standing_center: 'Lorong Tengah',
+  gangway: 'Dekat Pintu',
+};
+
+export const CHALLENGE_DIFFICULTY_LABELS: Record<ChallengeDifficulty, string> = {
+  easy: 'Easy',
+  normal: 'Normal',
+  hard: 'Hard',
+  expert: 'Expert',
 };
 
 export const WEATHER_LABELS: Record<WeatherType, string> = {

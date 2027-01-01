@@ -6,7 +6,7 @@ export interface ChangelogEntry {
   changes: string[];
 }
 
-const FALLBACK_VERSION = '1.1.1';
+const FALLBACK_VERSION = '1.1.2';
 
 /**
  * Single source of truth Semantic Versioning:
@@ -16,11 +16,39 @@ const FALLBACK_VERSION = '1.1.1';
  */
 export const APP_VERSION: string =
   typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : FALLBACK_VERSION;
+export const APP_NAME = 'LRT Jakarta & Jabodebek Simulator 4D';
 export const APP_RELEASE_CHANNEL = 'Stabil';
 export const FACEBOOK_MAS_GERY_URL = 'https://www.facebook.com/masgeryofficial';
 export const FACEBOOK_MAS_GERY_NAME = 'Mas Gery';
 
+export const LATEST_FEATURES_HIGHLIGHT: string[] = [
+  'Mode Penumpang realistis dengan kendali otomatis ATO, pilihan sudut kursi/jendela, layar digital PIDS aktif, penumpang duduk & berdiri tanpa tembus, serta kamera kabin diam bebas goyangan.',
+  'Kaca peron PSD & fasade stasiun transparan reflektif tajam lengkap dengan bingkai aluminium.',
+  'Mode Tantangan 4 tingkat kesulitan (Easy, Normal, Hard, Expert) dengan keramaian jam sibuk, misi dinamis antarstasiun, poin acak 10+ dan penalti disiplin.',
+  'Perluasan jarak realistis Harjamukti–Dukuh Atas BNI (dengan Patung Pancoran terlihat jelas) serta Pegangsaan Dua–Manggarai.',
+  'Detail Stasiun Matraman (Mie Gacoan & kompleks GOR/olahraga) dan lanskap asimetris bolak-balik Manggarai–Matraman beserta jalur KRL Commuter Line dan kendaraan jalan raya tertata per lajur.',
+  'Mode Karier dengan Tutorial Interaktif 6 Tahap wajib aksi + tangga misi XP & Level Masinis.',
+  'Mode Pelatihan interaktif dengan indikator kelulusan, umpan balik kesalahan + cara perbaikan, dan rapor evaluasi akhir.',
+  'Menu Aplikasi → Info, tombol Layar Penuh di HUD permainan, dukungan instalasi PWA mode standalone, serta optimasi performa grafis Low hingga Ultra.',
+];
+
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '1.1.2',
+    date: '2027-01-01',
+    type: 'PATCH',
+    title: 'Upgrade Besar Mode Penumpang, Kaca Stasiun, Tantangan, Karier 6 Tahap, Pelatihan, Rute Diperluas & PWA Standalone',
+    changes: [
+      'Menghadirkan Mode Penumpang realistis: kursi memanjang tidak menutupi pintu, tiang & handstrap lengkap, layar digital PIDS hidup di dalam gerbong, penumpang pria/wanita duduk & berdiri tanpa tembus objek, ATO otomatis, pemilih posisi Jendela/Kursi/Lorong, serta kamera penumpang diam bebas goyangan.',
+      'Memperbaiki material kaca stasiun & PSD dengan transparansi jernih, efek pantulan langit/kereta adaptif (High/Ultra PBR, Low/Medium ringan), serta bingkai mullion tajam.',
+      'Meningkatkan Mode Tantangan dengan pilihan Easy, Normal, Hard, dan Expert, kerumunan antrean jam sibuk dinamis, rangkaian misi dinamis antarstasiun dengan poin acak 10+ berskala kesulitan, bonus ketepatan & penalti pelanggaran, timer hitung mundur, serta penyimpanan rekor per tingkat kesulitan.',
+      'Memperluas jarak antarstasiun koridor Harjamukti–Dukuh Atas BNI (±2,2x lebih proporsional) dan Pegangsaan Dua–Manggarai agar akselerasi–jelajah–pengereman terasa alami serta memperjelas Patung Pancoran di jalur pengamatan.',
+      'Menambahkan gedung Mie Gacoan & area olahraga di sekitar Stasiun Matraman, memperpanjang segmen Matraman–Manggarai dengan kurva mulus, serta menyusun pemandangan asimetris antara perjalanan maju dan arah balik lengkap dengan Sungai Ciliwung, Pasar Rumput, Polisi Militer, Pasaraya, KRL Commuter Line terpisah, TransJakarta, taksi, mobil, dan motor.',
+      'Menambahkan Tutorial Interaktif 6 Tahap wajib aksi pada Mode Karier + sistem XP, Level Masinis, lencana, dan misi bertahap.',
+      'Menambahkan 6 modul praktis Mode Pelatihan lengkap dengan kriteria langsung, diagnosis kesalahan beserta cara perbaikinya, dan laporan evaluasi akhir.',
+      'Menambahkan menu Aplikasi → Info terpusat v1.1.2, tombol Layar Penuh di HUD permainan, dukungan instalasi PWA mode standalone + Workbox luring, serta optimasi LOD/instancing/headway lalu lintas.',
+    ],
+  },
   {
     version: '1.1.1',
     date: '2026-12-31',

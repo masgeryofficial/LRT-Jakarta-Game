@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RouteDef, TrainId } from './types';
 import { TRAIN_SPECS } from './data/routes';
 import { BuiltTrack } from './trackBuilder';
-import { getCarDoorLocalZ, getTrainsetDoorWorldOffsetsZ } from './trainBuilder';
+import { getCarBenchZones, getCarDoorLocalZ, getTrainsetDoorWorldOffsetsZ } from './trainBuilder';
 
 type Gender = 'male' | 'female';
 type HumanRole = 'worker' | 'student' | 'casual' | 'elder' | 'child' | 'staff' | 'security';
@@ -646,11 +646,13 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
   const doorCentersZ = getTrainsetDoorWorldOffsetsZ(route.defaultTrain);
   const roles: HumanRole[] = ['worker', 'worker', 'casual', 'casual', 'student', 'elder', 'child', 'staff', 'security'];
 
+  const PER_STATION = 50;
   route.stations.forEach((_, idx) => {
-    // 36 platform passengers/staff (rich lively crowd!) + 6 ground street pedestrians = 42 per station
-    for (let p = 0; p < 42; p++) {
+    // 44 platform passengers/staff + 6 ground street pedestrians = 50 per station
+    // Extra slots p=42..49 are rush-hour queued commuters visible as rushFactor rises (Challenge Normal/Hard/Expert!)
+    for (let p = 0; p < PER_STATION; p++) {
       const side: -1 | 1 = p % 2 === 0 ? -1 : 1;
-      const isStreet = p >= 36;
+      const isStreet = p >= 36 && p < 42;
       const role: HumanRole =
         p === 0 ? 'staff' :
         p === 1 ? 'security' :
@@ -669,15 +671,15 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
       const hasSkirt = isFemale && role !== 'security' && role !== 'staff' && (hasHijab ? p % 2 === 0 : p % 3 === 0);
 
       let pose: StationPose = 'walk';
-      let baseZ = -44 + Math.random() * 88;
-      let baseX = side * (5.95 + Math.random() * 1.75);
+      let baseZ = -44 + ((p * 17 + idx * 11) % 88);
+      let baseX = side * (6.15 + ((p % 4) * 0.42));
       let targetDoorZ = doorCentersZ[(p + idx) % doorCentersZ.length] ?? 0;
       let talkPartnerYaw: number | undefined;
 
       if (isStreet) {
         pose = 'street';
         baseX = side * 15.6;
-        baseZ = -38 + Math.random() * 76;
+        baseZ = -38 + ((p - 36) * 12.5);
       } else if (p === 2 || p === 3 || p === 4) {
         pose = 'sit';
         baseX = side * 8.05;
@@ -692,26 +694,29 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
         baseX = side * 6.95;
         baseZ = p === 7 ? -15.2 : -14.25;
         talkPartnerYaw = p === 7 ? 0 : Math.PI;
-      } else if (p >= 9 && p <= 16) {
-        // Active boarding commuters queued directly in front of aligned PSD doorways!
+      } else if ((p >= 9 && p <= 16) || p >= 42) {
+        // Orderly boarding queues flanking the left/right edges of PSD doors (leaving center clear for alighting!)
         pose = 'boarder';
-        targetDoorZ = doorCentersZ[((p - 9) * 2 + idx) % doorCentersZ.length] ?? 0;
-        baseZ = targetDoorZ + ((p % 2 === 0 ? -1 : 1) * 0.42);
-        baseX = side * (5.45 + (p % 3) * 0.55);
+        const qIdx = p >= 42 ? p - 34 : p - 9;
+        targetDoorZ = doorCentersZ[(qIdx * 2 + idx) % doorCentersZ.length] ?? 0;
+        const flankSide = qIdx % 2 === 0 ? -1 : 1;
+        const rankDepth = Math.floor(qIdx / 4);
+        baseZ = targetDoorZ + flankSide * (0.92 + (rankDepth % 2) * 0.14);
+        baseX = side * (5.32 + rankDepth * 0.58);
       } else if (p >= 17 && p <= 22) {
-        // Active alighting commuters emerging straight out of the train doorways when doors open!
+        // Active alighting commuters emerging cleanly through the center of open train/PSD doors
         pose = 'alighter';
         targetDoorZ = doorCentersZ[((p - 17) * 3 + idx) % doorCentersZ.length] ?? 0;
-        baseZ = targetDoorZ;
-        baseX = side * 4.35; // Steps from train threshold outward onto platform
+        baseZ = targetDoorZ + (p % 2 === 0 ? -0.18 : 0.18);
+        baseX = side * 4.25;
       } else if (p >= 23 && p <= 27) {
         pose = 'wait_psd';
         targetDoorZ = doorCentersZ[(p + idx) % doorCentersZ.length] ?? 0;
-        baseZ = targetDoorZ + (Math.random() - 0.5) * 1.6;
-        baseX = side * (5.15 + Math.random() * 0.65);
+        baseZ = targetDoorZ + (p % 2 === 0 ? -1.05 : 1.05);
+        baseX = side * (5.28 + (p % 3) * 0.42);
       } else if (p % 4 === 0) {
         pose = 'phone';
-        baseX = side * (6.1 + Math.random() * 1.1);
+        baseX = side * (6.3 + (p % 3) * 0.35);
       }
 
       const skinHex = SKIN_TONES[(p * 3 + idx) % SKIN_TONES.length];
@@ -753,7 +758,7 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
         topHex,
         bottomHex,
         bagHex: BAG_COLORS[(p + idx) % BAG_COLORS.length],
-        boardingProgress: pose === 'alighter' ? 0 : 0,
+        boardingProgress: 0,
         talkPartnerYaw,
       });
     }
@@ -784,8 +789,8 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
 
   const STATION_ACTIVE_RADIUS = 340; // Full crowd within 340m of train; distant stations parked cleanly
   const stationRange = route.stations.map((_, sIdx) => ({
-    start: sIdx * 42,
-    end: (sIdx + 1) * 42,
+    start: sIdx * PER_STATION,
+    end: (sIdx + 1) * PER_STATION,
   }));
   const stationActive = new Array<boolean>(route.stations.length).fill(true);
 
@@ -976,77 +981,78 @@ export function buildCarriagePassengers(trainId: TrainId, carCount: number): Bui
   const roles: HumanRole[] = ['worker', 'worker', 'casual', 'student', 'casual', 'elder'];
 
   for (let cIdx = 0; cIdx < carCount; cIdx++) {
-    const isFrontOrRear = cIdx === 0 || cIdx === carCount - 1;
-    const seatStartZ = isFrontOrRear ? -length * 0.22 : 0;
-    const seatLen = isFrontOrRear ? length * 0.56 : length * 0.72;
-    const doorZList = getCarDoorLocalZ(cIdx === 0);
+    const isFront = cIdx === 0;
+    const isRear = cIdx === carCount - 1;
+    const benchZones = getCarBenchZones(length, isFront, isRear);
+    const doorZList = getCarDoorLocalZ(isFront);
 
-    // 10–12 seated men & women per carriage along BOTH side benches (skipping door gaps)
-    const seatsPerSide = isFrontOrRear ? 5 : 6;
+    // Seated men & women strictly aligned onto segmented benches (never blocking doors or end glass panels!)
     [-1, 1].forEach((sideNum) => {
       const side = sideNum as -1 | 1;
-      for (let s = 0; s < seatsPerSide; s++) {
-        const z =
-          seatStartZ - seatLen / 2 + 0.55 + s * ((seatLen - 1.1) / Math.max(1, seatsPerSide - 1));
-        // Skip seats right in front of doors
-        const nearDoor = doorZList.some((dz) => Math.abs(dz - z) < 0.72);
-        if (nearDoor) continue;
+      benchZones.forEach(([zMin, zMax], zoneIdx) => {
+        const usableMin = zMin + 0.34;
+        const usableMax = zMax - 0.34;
+        const span = Math.max(0.2, usableMax - usableMin);
+        const seatsInZone = span >= 1.9 ? 4 : 3;
 
-        const seed = cIdx * 31 + (side > 0 ? 13 : 0) + s * 5;
-        const gender: Gender = seed % 2 === 0 ? 'female' : 'male';
-        const isFemale = gender === 'female';
-        const role = roles[seed % roles.length];
-        const hasHijab = isFemale && seed % 2 === 0;
-        const hasLongHair = isFemale && !hasHijab && seed % 3 !== 0;
+        for (let s = 0; s < seatsInZone; s++) {
+          const z = usableMin + (s / (seatsInZone - 1)) * span;
+          const seed = cIdx * 37 + zoneIdx * 17 + (side > 0 ? 13 : 0) + s * 5;
+          const gender: Gender = seed % 2 === 0 ? 'female' : 'male';
+          const isFemale = gender === 'female';
+          const role = roles[seed % roles.length];
+          const hasHijab = isFemale && seed % 2 === 0;
+          const hasLongHair = isFemale && !hasHijab && seed % 3 !== 0;
 
-        riders.push({
-          carIndex: cIdx,
-          gender,
-          role,
-          seated: true,
-          vestibuleDoorSide: 0,
-          localX: side * (seatCenterX - 0.04),
-          localZ: z,
-          baseYaw: side > 0 ? -Math.PI / 2 : Math.PI / 2, // Face center aisle!
-          heightScale: isFemale ? 0.90 + (seed % 7) * 0.012 : 0.96 + (seed % 7) * 0.013,
-          phase: (seed * 0.73) % (Math.PI * 2),
-          hasBag: seed % 3 === 0,
-          hasHijab,
-          hasSkirt: isFemale && hasHijab && seed % 4 === 0,
-          hasLongHair,
-          holdsStrap: 0,
-          skinHex: SKIN_TONES[seed % SKIN_TONES.length],
-          hairHex: hasHijab
-            ? HIJAB_COLORS[seed % HIJAB_COLORS.length]
-            : isFemale
-              ? FEMALE_HAIR[seed % FEMALE_HAIR.length]
-              : MALE_HAIR[seed % MALE_HAIR.length],
-          topHex: isFemale ? FEMALE_TOPS[seed % FEMALE_TOPS.length] : MALE_TOPS[seed % MALE_TOPS.length],
-          bottomHex: isFemale ? FEMALE_BOTTOMS[seed % FEMALE_BOTTOMS.length] : MALE_BOTTOMS[seed % MALE_BOTTOMS.length],
-          bagHex: BAG_COLORS[seed % BAG_COLORS.length],
-          stepOutOffset: 0,
-          swayZ: 0,
-          swayX: 0,
-        });
-      }
+          riders.push({
+            carIndex: cIdx,
+            gender,
+            role,
+            seated: true,
+            vestibuleDoorSide: 0,
+            localX: side * (seatCenterX - 0.03),
+            localZ: z,
+            baseYaw: side > 0 ? -Math.PI / 2 : Math.PI / 2, // Face center aisle cleanly!
+            heightScale: isFemale ? 0.90 + (seed % 7) * 0.012 : 0.96 + (seed % 7) * 0.013,
+            phase: (seed * 0.73) % (Math.PI * 2),
+            hasBag: seed % 3 === 0,
+            hasHijab,
+            hasSkirt: isFemale && hasHijab && seed % 4 === 0,
+            hasLongHair,
+            holdsStrap: 0,
+            skinHex: SKIN_TONES[seed % SKIN_TONES.length],
+            hairHex: hasHijab
+              ? HIJAB_COLORS[seed % HIJAB_COLORS.length]
+              : isFemale
+                ? FEMALE_HAIR[seed % FEMALE_HAIR.length]
+                : MALE_HAIR[seed % MALE_HAIR.length],
+            topHex: isFemale ? FEMALE_TOPS[seed % FEMALE_TOPS.length] : MALE_TOPS[seed % MALE_TOPS.length],
+            bottomHex: isFemale ? FEMALE_BOTTOMS[seed % FEMALE_BOTTOMS.length] : MALE_BOTTOMS[seed % MALE_BOTTOMS.length],
+            bagHex: BAG_COLORS[seed % BAG_COLORS.length],
+            stepOutOffset: 0,
+            swayZ: 0,
+            swayX: 0,
+          });
+        }
+      });
     });
 
-    // 6 standing men & women per carriage (aisle & doorways holding overhead straps!)
-    const standingSlots = isFrontOrRear ? 5 : 6;
+    // 6 standing men & women per carriage cleanly in center aisle/vestibules (never clipping benches/doors!)
+    const standingSlots = isFront || isRear ? 5 : 6;
     for (let st = 0; st < standingSlots; st++) {
       const seed = cIdx * 53 + st * 11 + 7;
       const gender: Gender = seed % 2 === 1 ? 'female' : 'male';
       const isFemale = gender === 'female';
       const role = roles[seed % roles.length];
       const hasHijab = isFemale && seed % 2 === 0;
-      const nearDoorIdx = st % doorZList.length;
       const isVestibule = st < 2;
+      const bz = benchZones[st % Math.max(1, benchZones.length)] ?? [-2.2, 2.2];
       const z = isVestibule
-        ? doorZList[nearDoorIdx]
-        : seatStartZ - seatLen * 0.36 + ((st - 2) / Math.max(1, standingSlots - 3)) * seatLen * 0.72;
+        ? doorZList[st % doorZList.length]
+        : THREE.MathUtils.lerp(bz[0] + 0.45, bz[1] - 0.45, ((st - 1) % 3) / 2);
       const x = isVestibule
-        ? (st % 2 === 0 ? -0.34 : 0.34)
-        : (st % 2 === 0 ? -0.22 : 0.22);
+        ? (st % 2 === 0 ? -0.32 : 0.32)
+        : (st % 2 === 0 ? -0.20 : 0.20);
 
       riders.push({
         carIndex: cIdx,

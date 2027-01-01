@@ -11,15 +11,23 @@ import {
   WeatherType,
 } from './game/types';
 import { ROUTES } from './game/data/routes';
-import { computeCareerRank, loadProgress, saveProgress } from './game/data/modes';
+import {
+  CAREER_MISSIONS,
+  computeCareerRank,
+  computeDriverLevel,
+  loadProgress,
+  saveProgress,
+} from './game/data/modes';
 import { MainMenu } from './components/MainMenu';
 import { GameHud } from './components/GameHud';
+import { AppInfoModal } from './components/AppInfoModal';
 import {
   MissionResultModal,
   PauseModal,
   RouteMapModal,
   SettingsModal,
 } from './components/Modals';
+import { useFullscreen } from './pwa/useFullscreen';
 
 type ScreenState = 'menu' | 'playing' | 'paused';
 
@@ -39,16 +47,24 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<LrtSimulatorEngine | null>(null);
 
+  const configRef = useRef<SessionConfig>(INITIAL_CONFIG);
+
   const [progress, setProgress] = useState<SaveProgress>(() => loadProgress());
   const [config, setConfig] = useState<SessionConfig>(INITIAL_CONFIG);
   const [screen, setScreen] = useState<ScreenState>('menu');
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [result, setResult] = useState<MissionResult | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
+  const { isFullscreen, toggleFullscreen } = useFullscreen();
+
+  useEffect(() => {
+    configRef.current = config;
+  }, [config]);
 
   // Detect touch device / mobile viewport and keep updated on resize or rotation
   useEffect(() => {
@@ -80,19 +96,61 @@ export default function App() {
         setProgress((prev) => {
           const completedTrips = prev.completedTrips + 1;
           const totalKm = prev.totalKm + res.distanceKm;
+          const xpEarned = res.xpEarned ?? (res.modeId === 'career' ? 120 : 60);
+          const nextXp = prev.xp + xpEarned;
+          const driverLevel = computeDriverLevel(nextXp);
           const key = `${res.routeName}_${res.modeName}`;
-          const unlockedBadges = res.badgeUnlocked && !prev.unlockedBadges.includes(res.badgeUnlocked)
-            ? [...prev.unlockedBadges, res.badgeUnlocked]
-            : prev.unlockedBadges;
+          const unlockedBadges =
+            res.badgeUnlocked && !prev.unlockedBadges.includes(res.badgeUnlocked)
+              ? [...prev.unlockedBadges, res.badgeUnlocked]
+              : prev.unlockedBadges;
+
+          const nextChallengeBest = { ...prev.challengeBestByDifficulty };
+          if (res.difficulty) {
+            nextChallengeBest[res.difficulty] = Math.max(
+              nextChallengeBest[res.difficulty] || 0,
+              res.score,
+            );
+          }
+
+          const nextTrainingBest = { ...prev.trainingBestByModule };
+          const modId = configRef.current.trainingModuleId;
+          if (res.trainingReport && modId) {
+            nextTrainingBest[modId] = Math.max(
+              nextTrainingBest[modId] || 0,
+              res.trainingReport.competencyScore,
+            );
+          }
+
+          const completedTutorialStages =
+            res.modeId === 'career' &&
+            configRef.current.careerMissionId === 'tutorial_6_tahap' &&
+            res.stopsCompleted >= 1
+              ? Math.max(prev.completedTutorialStages, 6)
+              : prev.completedTutorialStages;
+
+          const levelUnlockedIds = CAREER_MISSIONS.filter(
+            (m) => m.requiredLevel <= driverLevel,
+          ).map((m) => m.id);
+          const unlockedCareerMissions = Array.from(
+            new Set([...prev.unlockedCareerMissions, ...levelUnlockedIds]),
+          );
+
           const updated: SaveProgress = {
             ...prev,
             completedTrips,
             totalKm,
-            careerRank: computeCareerRank(completedTrips, totalKm),
+            xp: nextXp,
+            driverLevel,
+            careerRank: computeCareerRank(completedTrips, totalKm, driverLevel),
             bestScoreByKey: {
               ...prev.bestScoreByKey,
               [key]: Math.max(prev.bestScoreByKey[key] || 0, res.score),
             },
+            challengeBestByDifficulty: nextChallengeBest,
+            unlockedCareerMissions,
+            completedTutorialStages,
+            trainingBestByModule: nextTrainingBest,
             unlockedBadges,
             recentTrips: [
               {
@@ -129,9 +187,13 @@ export default function App() {
     };
   }, []);
 
-  // Global hotkeys (H to collapse HUD, Escape to pause)
+  // Global hotkeys (H to collapse HUD, Escape to pause or close modals)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && infoOpen) {
+        setInfoOpen(false);
+        return;
+      }
       if (screen !== 'playing' && screen !== 'paused') return;
       if (e.key === 'h' || e.key === 'H') {
         setDockCollapsed((prev) => !prev);
@@ -151,7 +213,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [screen, settingsOpen, mapOpen, result]);
+  }, [screen, settingsOpen, infoOpen, mapOpen, result]);
 
   const handleConfigChange = (next: SessionConfig) => {
     setConfig(next);
@@ -279,6 +341,7 @@ export default function App() {
           onConfigChange={handleConfigChange}
           onStart={handleStartGame}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenInfo={() => setInfoOpen(true)}
         />
       )}
 
@@ -288,7 +351,9 @@ export default function App() {
           telemetry={telemetry}
           dockCollapsed={dockCollapsed}
           showTouchControls={showTouch}
+          isFullscreen={isFullscreen}
           onToggleDock={() => setDockCollapsed((p) => !p)}
+          onToggleFullscreen={toggleFullscreen}
           onStepNotch={(d) => engineRef.current?.stepNotch(d)}
           onSetNotch={(n) => engineRef.current?.setNotch(n)}
           onEmergencyBrake={() => engineRef.current?.toggleEmergencyBrake()}
@@ -299,6 +364,8 @@ export default function App() {
           onAnnouncement={() => engineRef.current?.triggerAnnouncement()}
           onToggleAto={() => engineRef.current?.toggleDrivingMode()}
           onSelectCamera={(m) => engineRef.current?.setCameraMode(m)}
+          onSelectPassengerPreset={(p) => engineRef.current?.setPassengerSeatPreset(p)}
+          onStepPassengerCar={(d) => engineRef.current?.setPassengerCarIndex(d, true)}
           onResetCamera={handleResetCamera}
           onReverseDirection={handleReverseDirection}
           onToggleSwitch={() => engineRef.current?.toggleSwitchPosition()}
@@ -309,11 +376,12 @@ export default function App() {
       )}
 
       {/* Modals */}
-      {screen === 'paused' && !settingsOpen && !mapOpen && !result && (
+      {screen === 'paused' && !settingsOpen && !infoOpen && !mapOpen && !result && (
         <PauseModal
           onResume={() => handlePauseToggle(false)}
           onRestart={handleStartGame}
           onSettings={() => setSettingsOpen(true)}
+          onOpenInfo={() => setInfoOpen(true)}
           onFinishEarly={() => engineRef.current?.finishTrip()}
           onMainMenu={handleReturnMenu}
         />
@@ -338,7 +406,19 @@ export default function App() {
           onChangeTime={handleTimeChange}
           onReverseDirection={handleReverseDirection}
           onResetCamera={handleResetCamera}
+          onOpenInfo={() => {
+            setSettingsOpen(false);
+            setInfoOpen(true);
+          }}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {infoOpen && (
+        <AppInfoModal
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={toggleFullscreen}
+          onClose={() => setInfoOpen(false)}
         />
       )}
 

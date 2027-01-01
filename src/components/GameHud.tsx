@@ -2,6 +2,8 @@ import { useState } from 'react';
 import {
   Camera,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   DoorOpen,
   Lightbulb,
@@ -17,10 +19,22 @@ import {
   EyeOff,
   RotateCcw,
   GitBranch,
+  Maximize2,
+  Minimize2,
+  CheckCircle2,
+  Circle,
+  AlertTriangle,
+  Clock,
+  Users,
+  GraduationCap,
+  Target,
 } from 'lucide-react';
 import {
   CAMERA_LABELS,
   CameraMode,
+  CHALLENGE_DIFFICULTY_LABELS,
+  PASSENGER_PRESET_LABELS,
+  PassengerSeatPreset,
   TelemetrySnapshot,
   WEATHER_LABELS,
 } from '../game/types';
@@ -29,7 +43,9 @@ interface GameHudProps {
   telemetry: TelemetrySnapshot;
   dockCollapsed: boolean;
   showTouchControls: boolean;
+  isFullscreen: boolean;
   onToggleDock: () => void;
+  onToggleFullscreen: () => void;
   onStepNotch: (delta: number) => void;
   onSetNotch: (notch: number) => void;
   onEmergencyBrake: () => void;
@@ -40,6 +56,8 @@ interface GameHudProps {
   onAnnouncement: () => void;
   onToggleAto: () => void;
   onSelectCamera: (mode: CameraMode) => void;
+  onSelectPassengerPreset: (preset: PassengerSeatPreset) => void;
+  onStepPassengerCar: (delta: number) => void;
   onResetCamera: () => void;
   onReverseDirection: () => void;
   onToggleSwitch: () => void;
@@ -59,13 +77,30 @@ const CAMERA_ORDER: CameraMode[] = [
   'free',
 ];
 
+const PASSENGER_PRESETS: PassengerSeatPreset[] = [
+  'window_left',
+  'window_right',
+  'seat_aisle',
+  'standing_center',
+  'gangway',
+];
+
 const NOTCH_VALUES = [-4, -3, -2, -1, 0, 1, 2, 3, 4];
+
+function formatTimerMMSS(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const mm = Math.floor(s / 60);
+  const ss = s % 60;
+  return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+}
 
 export function GameHud({
   telemetry,
   dockCollapsed,
   showTouchControls,
+  isFullscreen,
   onToggleDock,
+  onToggleFullscreen,
   onStepNotch,
   onSetNotch,
   onEmergencyBrake,
@@ -76,6 +111,8 @@ export function GameHud({
   onAnnouncement,
   onToggleAto,
   onSelectCamera,
+  onSelectPassengerPreset,
+  onStepPassengerCar,
   onResetCamera,
   onReverseDirection,
   onToggleSwitch,
@@ -84,6 +121,7 @@ export function GameHud({
   onOpenMap,
 }: GameHudProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [missionPanelOpen, setMissionPanelOpen] = useState(true);
 
   const signalColor =
     telemetry.signalAspect === 'green'
@@ -132,7 +170,7 @@ export function GameHud({
         {/* Minimal Top Status Bar */}
         <div className="flex items-start justify-between gap-2 px-2.5 sm:px-4 pt-safe landscape-short-compact">
           {/* Top-Left: Next Station & Route Context */}
-          <div className="pointer-events-auto min-w-0 max-w-[calc(100%-132px)] min-[380px]:max-w-[calc(100%-152px)] sm:max-w-none bg-[#0b0f18]/88 border border-white/12 rounded-md px-2.5 sm:px-3.5 py-1.5 sm:py-2 flex items-center gap-3 sm:gap-4 text-xs">
+          <div className="pointer-events-auto min-w-0 max-w-[calc(100%-166px)] min-[380px]:max-w-[calc(100%-194px)] sm:max-w-none bg-[#0b0f18]/88 border border-white/12 rounded-md px-2.5 sm:px-3.5 py-1.5 sm:py-2 flex items-center gap-3 sm:gap-4 text-xs">
             <div className="min-w-0">
               <div className="text-[10px] text-slate-400 font-medium truncate">
                 {telemetry.atStationIndex >= 0 ? 'Stasiun' : 'Berikutnya'}
@@ -220,7 +258,7 @@ export function GameHud({
             )}
           </div>
 
-          {/* Top-Right: Clock, Weather, Reset Kamera, Map & Pause */}
+          {/* Top-Right: Clock, Weather, Reset Kamera, Fullscreen, Map & Pause */}
           <div className="pointer-events-auto flex items-center gap-1 min-[380px]:gap-1.5 shrink-0">
             <div className="hidden sm:flex items-center gap-2 bg-[#0b0f18]/88 border border-white/12 rounded-md px-3 py-2 text-xs tabular-nums min-h-[40px]">
               <span className="font-mono font-bold text-white">{telemetry.formattedTime}</span>
@@ -235,7 +273,7 @@ export function GameHud({
               onClick={onResetCamera}
               title="Reset Kamera (R)"
               aria-label="Reset posisi kamera"
-              className={`border rounded-md cursor-pointer min-w-[38px] min-h-[40px] min-[380px]:min-w-[44px] min-[380px]:min-h-[44px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center transition-colors ${
+              className={`border rounded-md cursor-pointer min-w-[36px] min-h-[38px] min-[380px]:min-w-[42px] min-[380px]:min-h-[42px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center transition-colors ${
                 telemetry.cameraOffsetActive
                   ? 'bg-sky-700/85 hover:bg-sky-600 border-sky-400 text-white'
                   : 'bg-[#0b0f18]/88 hover:bg-white/12 active:bg-white/20 border-white/12 text-slate-200'
@@ -244,10 +282,22 @@ export function GameHud({
               <RotateCcw className="w-4 h-4" />
             </button>
             <button
+              onClick={onToggleFullscreen}
+              title={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}
+              aria-label={isFullscreen ? 'Keluar dari mode layar penuh' : 'Aktifkan mode layar penuh'}
+              className={`border rounded-md cursor-pointer min-w-[36px] min-h-[38px] min-[380px]:min-w-[42px] min-[380px]:min-h-[42px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center transition-colors ${
+                isFullscreen
+                  ? 'bg-emerald-700/85 hover:bg-emerald-600 border-emerald-400 text-white'
+                  : 'bg-[#0b0f18]/88 hover:bg-white/12 active:bg-white/20 border-white/12 text-slate-200'
+              }`}
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
+            <button
               onClick={onOpenMap}
               title="Peta Jalur"
               aria-label="Peta Jalur"
-              className="bg-[#0b0f18]/88 hover:bg-white/12 active:bg-white/20 border border-white/12 rounded-md text-slate-200 cursor-pointer min-w-[38px] min-h-[40px] min-[380px]:min-w-[44px] min-[380px]:min-h-[44px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center"
+              className="bg-[#0b0f18]/88 hover:bg-white/12 active:bg-white/20 border border-white/12 rounded-md text-slate-200 cursor-pointer min-w-[36px] min-h-[38px] min-[380px]:min-w-[42px] min-[380px]:min-h-[42px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center"
             >
               <MapIcon className="w-4 h-4" />
             </button>
@@ -255,12 +305,169 @@ export function GameHud({
               onClick={onOpenPause}
               title="Jeda"
               aria-label="Jeda permainan"
-              className="bg-[#0b0f18]/88 hover:bg-white/12 active:bg-white/20 border border-white/12 rounded-md text-slate-200 cursor-pointer min-w-[38px] min-h-[40px] min-[380px]:min-w-[44px] min-[380px]:min-h-[44px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center"
+              className="bg-[#0b0f18]/88 hover:bg-white/12 active:bg-white/20 border border-white/12 rounded-md text-slate-200 cursor-pointer min-w-[36px] min-h-[38px] min-[380px]:min-w-[42px] min-[380px]:min-h-[42px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center"
             >
               <Pause className="w-4 h-4" />
             </button>
           </div>
         </div>
+
+        {/* Collapsible Active Mission / Challenge / Tutorial / Training / Passenger Bar */}
+        {(telemetry.missionActiveTitle ||
+          telemetry.tutorialStage ||
+          telemetry.trainingState ||
+          telemetry.modeId === 'passenger') && (
+          <div className="px-2.5 sm:px-4 mt-1.5 flex items-start justify-between gap-2 pointer-events-none">
+            <div className="pointer-events-auto max-w-[min(100%,26rem)] bg-[#0b0f18]/88 border border-white/12 rounded-md overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setMissionPanelOpen((prev) => !prev)}
+                className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-white/6"
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {telemetry.trainingState ? (
+                    <GraduationCap className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  ) : telemetry.modeId === 'passenger' ? (
+                    <Users className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <Target className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  )}
+                  <span className="text-[11px] font-bold text-white truncate">
+                    {telemetry.modeId === 'passenger' && !telemetry.missionActiveTitle
+                      ? 'Mode Penumpang · ATO Otomatis'
+                      : telemetry.missionActiveTitle}
+                  </span>
+                  {telemetry.challengeDifficulty && (
+                    <span className="px-1.5 py-0.5 rounded bg-red-600/30 border border-red-500/40 text-[9px] font-bold uppercase text-red-200 shrink-0">
+                      {CHALLENGE_DIFFICULTY_LABELS[telemetry.challengeDifficulty]}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {typeof telemetry.missionCountdownSeconds === 'number' && (
+                    <span
+                      className={`inline-flex items-center gap-1 font-mono text-[10px] font-bold px-1.5 py-0.5 rounded tabular-nums ${
+                        telemetry.missionCountdownSeconds <= 30
+                          ? 'bg-red-600/40 text-red-200 animate-pulse'
+                          : 'bg-white/8 text-amber-300'
+                      }`}
+                    >
+                      <Clock className="w-3 h-3" />
+                      {formatTimerMMSS(telemetry.missionCountdownSeconds)}
+                    </span>
+                  )}
+                  {telemetry.lastPointAward && (
+                    <span
+                      className={`font-mono text-[10px] font-extrabold px-1.5 py-0.5 rounded tabular-nums ${
+                        telemetry.lastPointAward.points >= 0
+                          ? 'bg-emerald-600/35 text-emerald-200'
+                          : 'bg-red-600/40 text-red-200'
+                      }`}
+                    >
+                      {telemetry.lastPointAward.points >= 0
+                        ? `+${telemetry.lastPointAward.points}`
+                        : telemetry.lastPointAward.points}
+                    </span>
+                  )}
+                  {missionPanelOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                </div>
+              </button>
+
+              {missionPanelOpen && (
+                <div className="px-2.5 pb-2 pt-1 border-t border-white/8 space-y-1.5 text-[11px]">
+                  {/* Passenger Info */}
+                  {telemetry.modeId === 'passenger' && (
+                    <div className="text-slate-300 leading-snug">
+                      Nikmati perjalanan otomatis dari dalam gerbong. Pilih jendela atau kursi di panel bawah, lalu geser layar untuk melihat kota.
+                    </div>
+                  )}
+
+                  {/* Tutorial 6 Tahap Interaktif */}
+                  {telemetry.tutorialStage && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-amber-300">
+                        <span>
+                          Tahap {telemetry.tutorialStage.step}/{telemetry.tutorialStage.total}:{' '}
+                          {telemetry.tutorialStage.title}
+                        </span>
+                      </div>
+                      <div className="text-white font-semibold leading-snug">
+                        {telemetry.tutorialStage.instruction}
+                      </div>
+                      <div className="text-[10px] text-sky-200 bg-sky-950/60 border border-sky-500/30 rounded px-2 py-1 leading-snug">
+                        Petunjuk: {telemetry.tutorialStage.hint}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Training Live Checks & Mistake Guidance */}
+                  {telemetry.trainingState && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[10px] text-slate-300">
+                        <span className="truncate">{telemetry.trainingState.objectiveText}</span>
+                        <span className="font-mono font-bold text-emerald-300 shrink-0 tabular-nums">
+                          {telemetry.trainingState.competencyScore}%
+                        </span>
+                      </div>
+                      <div className="space-y-0.5">
+                        {telemetry.trainingState.checks.map((chk) => (
+                          <div key={chk.id} className="flex items-center gap-1.5 text-[10px]">
+                            {chk.passed ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            ) : (
+                              <Circle className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                            )}
+                            <span className={chk.passed ? 'text-emerald-200 line-through opacity-80' : 'text-slate-200'}>
+                              {chk.label}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      {telemetry.trainingState.lastError && (
+                        <div className="bg-amber-950/75 border border-amber-500/45 rounded px-2 py-1.5 space-y-0.5 text-[10px]">
+                          <div className="flex items-center gap-1 font-bold text-amber-200">
+                            <AlertTriangle className="w-3 h-3 shrink-0" />
+                            <span>{telemetry.trainingState.lastError.reason}</span>
+                          </div>
+                          <div className="text-amber-100/90 leading-snug">
+                            Solusi: {telemetry.trainingState.lastError.fix}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Dynamic Challenge / Career Objectives List */}
+                  {telemetry.missionObjectives.length > 0 && !telemetry.tutorialStage && (
+                    <div className="space-y-1">
+                      {telemetry.missionObjectives.slice(0, 4).map((obj) => (
+                        <div key={obj.id} className="flex items-center justify-between gap-2 text-[10px]">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {obj.done ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            ) : (
+                              <Circle className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                            )}
+                            <span className={`truncate ${obj.done ? 'text-emerald-200 line-through opacity-80' : 'text-slate-200'}`}>
+                              {obj.label}
+                            </span>
+                          </div>
+                          {typeof obj.points === 'number' && (
+                            <span className="font-mono text-amber-300 shrink-0">+{obj.points}p</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Stacked Alerts & Overspeed Warning (auto-wrap, zero overflow, zero overlap) */}
         {(telemetry.activeAlert || telemetry.overspeed) && (
@@ -312,8 +519,51 @@ export function GameHud({
         </div>
       )}
 
-      {/* Bottom Region: Mobile Compact Core Bar + Drawer (< lg) & Full Desktop Dock (lg+) */}
+      {/* Bottom Region: Passenger Seat Bar + Mobile Compact Core Bar + Full Desktop Dock */}
       <div className="flex flex-col items-center px-2 sm:px-3 pb-safe landscape-short-compact shrink-0 w-full">
+        {/* Passenger Seat & Carriage Switcher (active whenever in Passenger Camera or Passenger Mode) */}
+        {(telemetry.cameraMode === 'passenger' || telemetry.modeId === 'passenger') && (
+          <div className="pointer-events-auto mb-1.5 w-full max-w-[920px] bg-[#0b0f18]/90 border border-emerald-500/30 rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1 overflow-x-auto max-w-full py-0.5">
+              {PASSENGER_PRESETS.map((preset) => {
+                const active = telemetry.passengerSeatPreset === preset && telemetry.cameraMode === 'passenger';
+                return (
+                  <button
+                    key={preset}
+                    onClick={() => onSelectPassengerPreset(preset)}
+                    className={`min-h-[34px] px-2.5 py-1 text-[11px] font-semibold rounded border whitespace-nowrap cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-emerald-600 text-white border-emerald-400'
+                        : 'bg-white/6 text-slate-200 border-white/12 hover:bg-white/14'
+                    }`}
+                  >
+                    {PASSENGER_PRESET_LABELS[preset]}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-1 shrink-0 ml-auto">
+              <button
+                onClick={() => onStepPassengerCar(-1)}
+                aria-label="Pindah ke gerbong sebelumnya"
+                className="min-w-[32px] min-h-[34px] flex items-center justify-center rounded border border-white/14 bg-white/6 hover:bg-white/14 text-slate-200 cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="px-2 font-mono text-[11px] font-bold text-emerald-300 tabular-nums whitespace-nowrap">
+                Gerbong {telemetry.passengerCarIndex + 1}/{telemetry.passengerCarCount}
+              </span>
+              <button
+                onClick={() => onStepPassengerCar(1)}
+                aria-label="Pindah ke gerbong berikutnya"
+                className="min-w-[32px] min-h-[34px] flex items-center justify-center rounded border border-white/14 bg-white/6 hover:bg-white/14 text-slate-200 cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Collapsed HUD Restore Button */}
         {dockCollapsed ? (
           <button

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RouteDef, StationDef } from './types';
+import { GraphicsQuality, RouteDef, StationDef } from './types';
 import { BuiltTrack } from './trackBuilder';
 import { ProceduralTexturePack, createStationSignTexture } from './textures';
 import { getTrainsetDoorWorldOffsetsZ } from './trainBuilder';
@@ -24,6 +24,7 @@ export interface BuiltStationsBundle {
   group: THREE.Group;
   stations: BuiltStation[];
   setNightFactor: (factor: number) => void;
+  setGraphicsQuality: (quality: GraphicsQuality, isSoftwareGl?: boolean) => void;
   setStationDoorProgress: (stationIndex: number, progress: number, platformSide?: -1 | 1 | 'both') => void;
   dispose: () => void;
 }
@@ -104,26 +105,68 @@ export function buildAllStations(
       roughness: 0.36,
     }),
   );
-  const glassCanopyMat = trackMat(
+  const glassCanopyStdMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xbae6fd,
+      color: 0xbfe6ff,
       transparent: true,
-      opacity: 0.38,
-      roughness: 0.1,
-      metalness: 0.25,
+      opacity: 0.30,
+      roughness: 0.05,
+      metalness: 0.24,
+      envMapIntensity: 1.55,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
   );
-  const psdGlassMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xe0f2fe,
+  const glassCanopyPhysMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xd0ecff,
       transparent: true,
-      opacity: 0.36,
-      roughness: 0.08,
-      metalness: 0.22,
+      opacity: 0.28,
+      roughness: 0.04,
+      metalness: 0.14,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      reflectivity: 0.92,
+      envMapIntensity: 1.75,
+      side: THREE.DoubleSide,
       depthWrite: false,
     }),
+  );
+  const psdGlassStdMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xdbeafe,
+      transparent: true,
+      opacity: 0.27,
+      roughness: 0.04,
+      metalness: 0.22,
+      envMapIntensity: 1.65,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  const psdGlassPhysMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xe6f2ff,
+      transparent: true,
+      opacity: 0.25,
+      roughness: 0.03,
+      metalness: 0.12,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      reflectivity: 0.95,
+      envMapIntensity: 1.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  const psdGlassLeafMeshes: THREE.Mesh[] = [];
+  const glassCanopyInstMeshes: THREE.InstancedMesh[] = [];
+  const psdEndGlassInstMeshes: THREE.InstancedMesh[] = [];
+  const psdTrimMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.78, roughness: 0.28 }),
+  );
+  const psdSafetyBandMat = trackMat(
+    new THREE.MeshBasicMaterial({ color: 0xfacc15 }),
   );
   const benchMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.45, roughness: 0.5 }),
@@ -294,10 +337,17 @@ export function buildAllStations(
     });
   };
 
-  const buildInst = (list: Placement[], geo: THREE.BufferGeometry, mat: THREE.Material, receiveShadow = false) => {
-    if (list.length === 0) return;
+  const buildInst = (
+    list: Placement[],
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    receiveShadow = false,
+    renderOrder = 0,
+  ): THREE.InstancedMesh | null => {
+    if (list.length === 0) return null;
     const im = new THREE.InstancedMesh(geo, mat, list.length);
     im.receiveShadow = receiveShadow;
+    im.renderOrder = renderOrder;
     const m = new THREE.Matrix4();
     const sOne = new THREE.Vector3(1, 1, 1);
     const col = new THREE.Color();
@@ -316,6 +366,7 @@ export function buildAllStations(
     if (hasColors && im.instanceColor) im.instanceColor.needsUpdate = true;
     im.computeBoundingSphere();
     group.add(im);
+    return im;
   };
 
   const routeAccentHex = new THREE.Color(route.accentHex).getHex();
@@ -453,10 +504,28 @@ export function buildAllStations(
           pushPlacement(psdPillars, fr.pos, fr.quat, px, 2.18, mo);
         });
 
-        const leftLeaf = new THREE.Mesh(psdLeafGeo, psdGlassMat);
-        const rightLeaf = new THREE.Mesh(psdLeafGeo, psdGlassMat);
-        leftLeaf.position.set(px, 2.14, -0.43);
-        rightLeaf.position.set(px, 2.14, 0.43);
+        const buildFramedPsdLeaf = (baseZ: number): THREE.Group => {
+          const leafGrp = new THREE.Group();
+          const glass = new THREE.Mesh(psdLeafGeo, psdGlassStdMat);
+          glass.renderOrder = 4;
+          psdGlassLeafMeshes.push(glass);
+
+          const topRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.1, 0.08, 0.86)), psdTrimMat);
+          topRail.position.y = 0.94;
+          const botRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.1, 0.14, 0.86)), psdTrimMat);
+          botRail.position.y = -0.92;
+          const centerMullion = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.095, 1.92, 0.055)), psdTrimMat);
+          centerMullion.position.z = baseZ < 0 ? 0.40 : -0.40;
+          const safetyStripe = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.105, 0.05, 0.78)), psdSafetyBandMat);
+          safetyStripe.position.y = -0.18;
+
+          leafGrp.add(glass, topRail, botRail, centerMullion, safetyStripe);
+          leafGrp.position.set(px, 2.14, baseZ);
+          return leafGrp;
+        };
+
+        const leftLeaf = buildFramedPsdLeaf(-0.43);
+        const rightLeaf = buildFramedPsdLeaf(0.43);
         doorFrame.add(leftLeaf, rightLeaf);
 
         psdPairs.push({
@@ -547,20 +616,20 @@ export function buildAllStations(
   // Flush ALL curved station geometry in ~24 GPU-friendly InstancedMesh draw calls!
   buildInst(concourses, concourseSegGeo, concreteMat, true);
   buildInst(stairs, unitBoxGeo, concreteMat);
-  buildInst(escalators, unitBoxGeo, glassCanopyMat);
-  buildInst(lifts, unitBoxGeo, glassCanopyMat);
+  const escIm = buildInst(escalators, unitBoxGeo, glassCanopyStdMat, false, 3);
+  const liftIm = buildInst(lifts, unitBoxGeo, glassCanopyStdMat, false, 3);
   buildInst(liftFrames, unitBoxGeo, steelFrameMat);
 
   buildInst(platDecks, platDeckGeo, platformMat, true);
   buildInst(yellowLines, yellowLineGeo, safetyLineMat);
-  buildInst(backWallsGlass, backWallGeo, glassCanopyMat);
+  const backGlassIm = buildInst(backWallsGlass, backWallGeo, glassCanopyStdMat, false, 3);
   buildInst(backWallsSolid, backWallGeo, steelFrameMat);
   buildInst(fascias, fasciaGeo, fasciaBatchMat);
   buildInst(psdHeaders, psdHeaderGeo, steelFrameMat);
   buildInst(lamps, lampSegGeo, sharedLightsMat);
 
   buildInst(cbdRoofs, mainRoofSegGeo, roofBatchMat);
-  buildInst(cbdSkylights, skylightSegGeo, glassCanopyMat);
+  const skyIm = buildInst(cbdSkylights, skylightSegGeo, glassCanopyStdMat, false, 3);
   buildInst(archRoofs, archRoofSegGeo, roofBatchMat);
   buildInst(mallWings, mallWingSegGeo, roofBatchMat);
   buildInst(slopeRoofs, slopeRoofSegGeo, roofBatchMat);
@@ -568,7 +637,12 @@ export function buildAllStations(
   buildInst(columns, colGeo, steelFrameMat);
   buildInst(beams, beamGeo, steelFrameMat);
   buildInst(psdPillars, psdPillarGeo, steelFrameMat);
-  buildInst(endScreens, endScreenSegGeo, psdGlassMat);
+  const endScreenIm = buildInst(endScreens, endScreenSegGeo, psdGlassStdMat, false, 4);
+
+  [escIm, liftIm, backGlassIm, skyIm].forEach((m) => {
+    if (m) glassCanopyInstMeshes.push(m);
+  });
+  if (endScreenIm) psdEndGlassInstMeshes.push(endScreenIm);
 
   buildInst(benches, benchGeo, benchMat);
   buildInst(gates, gateGeo, gateMat);
@@ -580,6 +654,21 @@ export function buildAllStations(
 
   const setNightFactor = (factor: number) => {
     sharedLightsMat.emissiveIntensity = 0.25 + factor * 1.9;
+  };
+
+  const setGraphicsQuality = (quality: GraphicsQuality, isSoftwareGl = false) => {
+    const usePhysical = !isSoftwareGl && (quality === 'high' || quality === 'ultra');
+    const targetCanopy = usePhysical ? glassCanopyPhysMat : glassCanopyStdMat;
+    const targetPsd = usePhysical ? psdGlassPhysMat : psdGlassStdMat;
+    glassCanopyInstMeshes.forEach((im) => {
+      im.material = targetCanopy;
+    });
+    psdEndGlassInstMeshes.forEach((im) => {
+      im.material = targetPsd;
+    });
+    psdGlassLeafMeshes.forEach((m) => {
+      m.material = targetPsd;
+    });
   };
 
   const setStationDoorProgress = (
@@ -602,6 +691,7 @@ export function buildAllStations(
     group,
     stations,
     setNightFactor,
+    setGraphicsQuality,
     setStationDoorProgress,
     dispose: () => {
       disposableGeos.forEach((g) => g.dispose());

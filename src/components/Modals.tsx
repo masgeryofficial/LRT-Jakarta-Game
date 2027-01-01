@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeftRight,
   Award,
   CheckCircle2,
@@ -7,12 +8,15 @@ import {
   ChevronUp,
   ExternalLink,
   Home,
+  Info,
   Play,
   RotateCcw,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {
   AudioSettings,
+  CHALLENGE_DIFFICULTY_LABELS,
   ControlSettings,
   GraphicsQuality,
   MissionResult,
@@ -34,6 +38,7 @@ interface PauseModalProps {
   onResume: () => void;
   onRestart: () => void;
   onSettings: () => void;
+  onOpenInfo?: () => void;
   onFinishEarly: () => void;
   onMainMenu: () => void;
 }
@@ -42,6 +47,7 @@ export function PauseModal({
   onResume,
   onRestart,
   onSettings,
+  onOpenInfo,
   onFinishEarly,
   onMainMenu,
 }: PauseModalProps) {
@@ -68,6 +74,15 @@ export function PauseModal({
           >
             Pengaturan Grafis, Audio &amp; Cuaca
           </button>
+          {onOpenInfo && (
+            <button
+              onClick={onOpenInfo}
+              className="w-full min-h-[42px] flex items-center justify-center gap-2 py-2 px-3 text-xs font-semibold text-sky-200 bg-sky-950/50 hover:bg-sky-900/50 border border-sky-500/35 rounded-md cursor-pointer"
+            >
+              <Info className="w-4 h-4 shrink-0" />
+              <span>Aplikasi · Info &amp; Versi v{APP_VERSION}</span>
+            </button>
+          )}
           <button
             onClick={onFinishEarly}
             className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-3 text-sm font-semibold text-emerald-300 bg-emerald-950/50 hover:bg-emerald-900/50 border border-emerald-500/30 rounded-md cursor-pointer"
@@ -113,6 +128,7 @@ interface SettingsModalProps {
   onChangeTime?: (h: number) => void;
   onReverseDirection?: () => void;
   onResetCamera?: () => void;
+  onOpenInfo?: () => void;
   onClose: () => void;
 }
 
@@ -134,6 +150,7 @@ export function SettingsModal({
   onChangeTime,
   onReverseDirection,
   onResetCamera,
+  onOpenInfo,
   onClose,
 }: SettingsModalProps) {
   const [changelogOpen, setChangelogOpen] = useState(false);
@@ -496,6 +513,16 @@ export function SettingsModal({
               ))}
             </div>
           )}
+          {onOpenInfo && (
+            <button
+              type="button"
+              onClick={onOpenInfo}
+              className="w-full min-h-[40px] px-3 py-2 text-[11px] font-semibold text-sky-200 bg-sky-950/50 hover:bg-sky-900/50 border border-sky-500/35 rounded flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Info className="w-4 h-4 shrink-0" />
+              <span>Buka Halaman Aplikasi · Info Lengkap</span>
+            </button>
+          )}
         </div>
 
         <button
@@ -527,7 +554,13 @@ export function MissionResultModal({ result, onReplay, onMainMenu }: MissionResu
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
               {result.trainName} · {result.modeName}
+              {result.difficulty ? ` (${CHALLENGE_DIFFICULTY_LABELS[result.difficulty]})` : ''}
             </p>
+            {result.careerMissionTitle && (
+              <div className="text-[11px] font-semibold text-sky-300 mt-1">
+                {result.careerMissionTitle}
+              </div>
+            )}
           </div>
           <div className="text-center shrink-0 pl-2">
             <div className="font-mono text-3xl sm:text-4xl font-extrabold text-amber-400 leading-none">
@@ -565,6 +598,79 @@ export function MissionResultModal({ result, onReplay, onMainMenu }: MissionResu
             </div>
           </div>
         </div>
+
+        {typeof result.xpEarned === 'number' && result.xpEarned > 0 && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-sky-500/12 border border-sky-500/35 rounded-md text-xs text-sky-200">
+            <span className="flex items-center gap-1.5 font-semibold">
+              <Sparkles className="w-4 h-4 shrink-0" />
+              Pengalaman Karier Bertambah
+            </span>
+            <span className="font-mono font-extrabold text-white">+{result.xpEarned} XP</span>
+          </div>
+        )}
+
+        {result.trainingReport && (
+          <div className="bg-[#090d16] border border-white/12 rounded-md p-3 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2 border-b border-white/8 pb-2">
+              <div>
+                <div className="text-[10px] font-semibold text-sky-300 uppercase">
+                  Rapor Evaluasi Pelatihan
+                </div>
+                <div className="font-bold text-white">{result.trainingReport.moduleTitle}</div>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="font-mono text-base font-extrabold text-emerald-400 tabular-nums">
+                  {result.trainingReport.competencyScore}%
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  {result.trainingReport.passedCount}/{result.trainingReport.totalChecks} lulus
+                </div>
+              </div>
+            </div>
+
+            {result.trainingReport.strengths.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[10px] font-bold text-emerald-300">Aspek Baik:</div>
+                <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-300">
+                  {result.trainingReport.strengths.map((s, idx) => (
+                    <li key={idx}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {result.trainingReport.improvements.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[10px] font-bold text-amber-300">Perlu Ditingkatkan:</div>
+                <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-300">
+                  {result.trainingReport.improvements.map((imp, idx) => (
+                    <li key={idx}>{imp}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {result.trainingReport.errorsEncountered.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1 text-[10px] font-bold text-red-300">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Catatan Kesalahan &amp; Solusi:</span>
+                </div>
+                <div className="space-y-1.5">
+                  {result.trainingReport.errorsEncountered.slice(0, 3).map((err, idx) => (
+                    <div
+                      key={idx}
+                      className="bg-amber-950/55 border border-amber-500/30 rounded p-2 text-[10px] space-y-0.5"
+                    >
+                      <div className="font-bold text-amber-200">{err.reason}</div>
+                      <div className="text-slate-200">Solusi: {err.fix}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {result.badgeUnlocked && (
           <div className="flex items-center gap-2.5 px-3 py-2.5 bg-amber-500/12 border border-amber-500/35 rounded-md text-xs text-amber-200">

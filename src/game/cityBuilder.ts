@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RouteDef } from './types';
+import { GraphicsQuality, RouteDef } from './types';
 import { BuiltTrack } from './trackBuilder';
 import { ProceduralTexturePack } from './textures';
 
@@ -17,8 +17,10 @@ type VehicleType =
 interface MovingVehicle {
   mesh: THREE.Group;
   s: number;
+  laneIdx: number;
   laneOffset: number;
   dir: 1 | -1;
+  lengthM: number;
   baseSpeed: number;
   currentSpeed: number;
   type: VehicleType;
@@ -28,6 +30,7 @@ interface MovingVehicle {
 
 interface TrafficSignalGate {
   s: number;
+  group: THREE.Group;
   redMats: THREE.MeshBasicMaterial[];
   yellowMats: THREE.MeshBasicMaterial[];
   greenMats: THREE.MeshBasicMaterial[];
@@ -41,7 +44,10 @@ export interface BuiltCity {
     nightFactor: number,
     rainFactor: number,
     densityScale: number,
+    playerS?: number,
+    drawDistance?: number,
   ) => void;
+  setGraphicsQuality: (quality: GraphicsQuality) => void;
   setNightFactor: (factor: number) => void;
   setWetness: (rainFactor: number) => void;
   dispose: () => void;
@@ -49,16 +55,51 @@ export interface BuiltCity {
 
 function seededRand(seed: number): () => number {
   let s = seed % 2147483647;
-  if (s <= 0) s += 2147483646;
+  if (s <= 0) s += 214748646;
   return () => {
-    s = (s * 16807) % 2147483647;
-    return (s - 1) / 2147483646;
+    s = (s * 16807) % 214748647;
+    return (s - 1) / 214748646;
   };
+}
+
+function makeSignboardTexture(title: string, subtitle: string, bgHex: string, accentHex: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = bgHex;
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.fillStyle = accentHex;
+  ctx.fillRect(0, 0, 512, 14);
+  ctx.fillRect(0, 114, 512, 14);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 44px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(title, 256, 62);
+  ctx.fillStyle = '#fde68a';
+  ctx.font = 'bold 22px sans-serif';
+  ctx.fillText(subtitle, 256, 98);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function getVehicleLength(type: VehicleType): number {
+  if (type === 'transjakarta') return 11.6;
+  if (type === 'city_bus') return 9.6;
+  if (type === 'truck') return 7.6;
+  if (type === 'logistics') return 5.6;
+  if (type === 'ambulance') return 5.3;
+  if (type === 'police') return 4.55;
+  if (type === 'motorcycle') return 1.9;
+  return 4.35;
 }
 
 function makeVehicleMesh(
   type: VehicleType,
   headMat: THREE.MeshBasicMaterial,
+  rand: () => number,
 ): { group: THREE.Group; tailMat: THREE.MeshBasicMaterial; sirenMat?: THREE.MeshBasicMaterial } {
   const g = new THREE.Group();
   const tailMat = new THREE.MeshBasicMaterial({ color: 0x991b1b });
@@ -67,30 +108,44 @@ function makeVehicleMesh(
   const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.25 });
   const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.14, metalness: 0.65 });
 
-  let len = 4.35;
+  const len = getVehicleLength(type);
   let wid = 1.78;
   let h = 1.38;
   let bodyColor = 0xe2e8f0;
 
   if (type === 'car') {
     const palette = [0xe2e8f0, 0x334155, 0x991b1b, 0x1e3a8a, 0x475569, 0x0f766e, 0xd4d4d8, 0x713f12];
-    bodyColor = palette[Math.floor(Math.random() * palette.length)];
+    bodyColor = palette[Math.floor(rand() * palette.length)];
   } else if (type === 'taxi') {
     bodyColor = 0x2563eb;
   } else if (type === 'transjakarta') {
-    len = 11.6; wid = 2.48; h = 2.98; bodyColor = 0x0284c7;
+    wid = 2.48;
+    h = 2.98;
+    bodyColor = 0x0284c7;
   } else if (type === 'city_bus') {
-    len = 9.6; wid = 2.38; h = 2.82; bodyColor = 0xea580c;
+    wid = 2.38;
+    h = 2.82;
+    bodyColor = 0xea580c;
   } else if (type === 'truck') {
-    len = 7.6; wid = 2.34; h = 3.1; bodyColor = 0x475569;
+    wid = 2.34;
+    h = 3.1;
+    bodyColor = 0x475569;
   } else if (type === 'motorcycle') {
-    len = 1.9; wid = 0.66; h = 1.25; bodyColor = 0x1f2937;
+    wid = 0.66;
+    h = 1.25;
+    bodyColor = 0x1f2937;
   } else if (type === 'logistics') {
-    len = 5.6; wid = 2.04; h = 2.42; bodyColor = 0xf8fafc;
+    wid = 2.04;
+    h = 2.42;
+    bodyColor = 0xf8fafc;
   } else if (type === 'ambulance') {
-    len = 5.3; wid = 2.02; h = 2.34; bodyColor = 0xffffff;
+    wid = 2.02;
+    h = 2.34;
+    bodyColor = 0xffffff;
   } else if (type === 'police') {
-    len = 4.55; wid = 1.85; h = 1.5; bodyColor = 0x1e293b;
+    wid = 1.85;
+    h = 1.5;
+    bodyColor = 0x1e293b;
   }
 
   const bodyMat = new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.3, metalness: 0.4 });
@@ -144,10 +199,9 @@ function makeVehicleMesh(
     g.add(rider, helmet);
   }
 
-  // Wheels + Alloy Rims
-  const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 10);
+  const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 8);
   wheelGeo.rotateZ(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.24, 8);
+  const rimGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.24, 6);
   rimGeo.rotateZ(Math.PI / 2);
   [-wid / 2, wid / 2].forEach((wx) => {
     [-len * 0.32, len * 0.32].forEach((wz) => {
@@ -159,7 +213,6 @@ function makeVehicleMesh(
     });
   });
 
-  // Headlights & dynamic brake taillights
   const hlGeo = new THREE.BoxGeometry(wid * 0.26, 0.14, 0.08);
   [-wid * 0.28, wid * 0.28].forEach((lx) => {
     const hl = new THREE.Mesh(hlGeo, headMat);
@@ -187,7 +240,7 @@ function buildCanalSegment(
   g.rotation.y = rotY;
   const water = new THREE.Mesh(new THREE.PlaneGeometry(width, length), waterMat);
   water.rotation.x = -Math.PI / 2;
-  water.position.y = 0.08;
+  water.position.y = 0.09;
   g.add(water);
   [-width / 2 - 0.8, width / 2 + 0.8].forEach((wx) => {
     const bank = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.4, length), wallMat);
@@ -204,8 +257,9 @@ export function buildJakartaCity(
 ): BuiltCity {
   const group = new THREE.Group();
   const rand = seededRand(route.id === 'jabodebek_cibubur' ? 202601 : 202602);
+  const signTextures: THREE.CanvasTexture[] = [];
 
-  // Expansive ground plane
+  // Expansive ground plane adapted dynamically to longer 9km+ routes
   const box = new THREE.Box3();
   route.stations.forEach((st) => box.expandByPoint(new THREE.Vector3(st.x, 0, st.z)));
   const center = new THREE.Vector3();
@@ -218,7 +272,7 @@ export function buildJakartaCity(
     metalness: 0.04,
   });
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(Math.max(6200, size.x + 3800), Math.max(7200, size.z + 3800)),
+    new THREE.PlaneGeometry(Math.max(8400, size.x + 4800), Math.max(12400, size.z + 4800)),
     groundMat,
   );
   ground.rotation.x = -Math.PI / 2;
@@ -226,7 +280,6 @@ export function buildJakartaCity(
   ground.receiveShadow = true;
   group.add(ground);
 
-  // High-res Cracked Asphalt Boulevard Road with drainage & tire polish
   const roadMat = new THREE.MeshStandardMaterial({
     map: textures.asphaltMap,
     roughnessMap: textures.asphaltRoughness,
@@ -237,14 +290,14 @@ export function buildJakartaCity(
   });
   const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.9 });
 
-  const roadSegLen = 18;
+  const roadSegLen = 22;
   const roadCount = Math.ceil(track.totalLength / roadSegLen);
-  const roadInst = new THREE.InstancedMesh(new THREE.BoxGeometry(26, 0.24, roadSegLen + 0.28), roadMat, roadCount);
+  const roadInst = new THREE.InstancedMesh(new THREE.BoxGeometry(27, 0.24, roadSegLen + 0.34), roadMat, roadCount);
   roadInst.receiveShadow = true;
-  const sideWalkInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.4, 0.36, roadSegLen + 0.22), sidewalkMat, roadCount * 2);
+  const sideWalkInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.4, 0.36, roadSegLen + 0.24), sidewalkMat, roadCount * 2);
 
-  // Streetlamps
-  const lampSpacing = 54;
+  // Streetlamps (instanced across extended corridor)
+  const lampSpacing = 62;
   const lampCount = Math.floor(track.totalLength / lampSpacing);
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.65, roughness: 0.4 });
   const lampBulbMat = new THREE.MeshStandardMaterial({
@@ -263,8 +316,8 @@ export function buildJakartaCity(
   const up = new THREE.Vector3(0, 1, 0);
   const lookTarget = new THREE.Vector3();
 
-  // Fast sampled track centerline coordinates for global building & landmark clearance guard
-  const clearanceStep = 14;
+  // Global track centerline clearance lookup across long routes
+  const clearanceStep = 16;
   const clearanceSamples = Math.ceil(track.totalLength / clearanceStep) + 1;
   const trackXZ = new Float32Array(clearanceSamples * 2);
   for (let k = 0; k < clearanceSamples; k++) {
@@ -299,7 +352,7 @@ export function buildJakartaCity(
     dummy.updateMatrix();
     roadInst.setMatrixAt(i, dummy.matrix);
 
-    [-14.6, 14.6].forEach((swOff, idx) => {
+    [-15.1, 15.1].forEach((swOff, idx) => {
       dummy.position.set(pos.x + right.x * swOff, 0.18 + altRoad * 0.8, pos.z + right.z * swOff);
       lookTarget.set(dummy.position.x + tan.x, 0.18 + altRoad * 0.8, dummy.position.z + tan.z);
       dummy.lookAt(lookTarget);
@@ -309,15 +362,16 @@ export function buildJakartaCity(
   }
 
   for (let i = 0; i < lampCount; i++) {
-    const s = i * lampSpacing + 12;
+    const s = i * lampSpacing + 14;
     track.centerCurve.getPointAt(THREE.MathUtils.clamp(s / track.totalLength, 0.001, 0.999), pos);
     track.centerCurve.getTangentAt(THREE.MathUtils.clamp(s / track.totalLength, 0.001, 0.999), tan).normalize();
     tan.y = 0;
     tan.normalize();
     right.crossVectors(tan, up).normalize();
-    [-14.4, 14.4].forEach((off, idx) => {
+    [-14.9, 14.9].forEach((off, idx) => {
       dummy.position.set(pos.x + right.x * off, 3.8, pos.z + right.z * off);
       dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       poleInst.setMatrixAt(i * 2 + idx, dummy.matrix);
       dummy.position.set(pos.x + right.x * (off * 0.9), 7.6, pos.z + right.z * (off * 0.9));
@@ -339,7 +393,7 @@ export function buildJakartaCity(
   const gantryMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.4 });
   const tjMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35, metalness: 0.25 });
 
-  for (let s = 260; s < track.totalLength - 220; s += 380) {
+  for (let s = 340; s < track.totalLength - 280; s += 540) {
     track.centerCurve.getPointAt(s / track.totalLength, pos);
     track.centerCurve.getTangentAt(s / track.totalLength, tan).normalize();
     tan.y = 0;
@@ -362,12 +416,12 @@ export function buildJakartaCity(
       gate.add(strip);
     }
 
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(27, 0.45, 0.45), gantryMat);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(28, 0.45, 0.45), gantryMat);
     bar.position.y = 6.2;
     const legL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 6.2, 0.45), gantryMat);
-    legL.position.set(-13.2, 3.1, 0);
+    legL.position.set(-13.8, 3.1, 0);
     const legR = new THREE.Mesh(new THREE.BoxGeometry(0.45, 6.2, 0.45), gantryMat);
-    legR.position.set(13.2, 3.1, 0);
+    legR.position.set(13.8, 3.1, 0);
     gate.add(bar, legL, legR);
 
     const redMats: THREE.MeshBasicMaterial[] = [];
@@ -382,31 +436,31 @@ export function buildJakartaCity(
       greenMats.push(gM);
       const boxG = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.8, 0.4), gantryMat);
       boxG.position.set(sx, 6.2, 0);
-      const r = new THREE.Mesh(new THREE.CircleGeometry(0.2, 10), rM);
+      const r = new THREE.Mesh(new THREE.CircleGeometry(0.2, 8), rM);
       r.position.set(sx, 6.75, 0.22);
-      const y = new THREE.Mesh(new THREE.CircleGeometry(0.2, 10), yM);
+      const y = new THREE.Mesh(new THREE.CircleGeometry(0.2, 8), yM);
       y.position.set(sx, 6.2, 0.22);
-      const gr = new THREE.Mesh(new THREE.CircleGeometry(0.2, 10), gM);
+      const gr = new THREE.Mesh(new THREE.CircleGeometry(0.2, 8), gM);
       gr.position.set(sx, 5.65, 0.22);
       gate.add(boxG, r, y, gr);
     });
 
     const halte = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.9, 14), tjMat);
-    halte.position.set(16.5, 1.6, 48);
+    halte.position.set(17.2, 1.6, 48);
     gate.add(halte);
 
     const jpo = new THREE.Mesh(
-      new THREE.BoxGeometry(31, 0.9, 3.4),
+      new THREE.BoxGeometry(32, 0.9, 3.4),
       new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.45 }),
     );
     jpo.position.set(0, 6.1, -65);
     gate.add(jpo);
 
     group.add(gate);
-    trafficGates.push({ s, redMats, yellowMats, greenMats });
+    trafficGates.push({ s, group: gate, redMats, yellowMats, greenMats });
   }
 
-  // Diverse Building Materials (5 distinct visual silhouettes — NOT plain uniform boxes!)
+  // Diverse Building Materials + Instanced LOD Pools sized cleanly for 9km+ routes!
   const glassMat = new THREE.MeshStandardMaterial({
     map: textures.buildingGlassDay,
     emissive: 0xffffff,
@@ -450,16 +504,19 @@ export function buildJakartaCity(
     roughness: 0.9,
   });
 
-  // Instanced buildings + pitched roofs + mechanical crowns
-  const glassInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), glassMat, 200);
-  const crownInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.68, 0.12, 0.68), roofMechMat, 200);
-  const aptInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), aptMat, 160);
-  const commInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), commMat, 200);
-  const resInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), resMat, 220);
-  const roofCapInst = new THREE.InstancedMesh(new THREE.ConeGeometry(0.76, 0.45, 4), roofTerracottaMat, 220);
+  const maxGlass = 360;
+  const maxApt = 280;
+  const maxComm = 360;
+  const maxRes = 420;
+  const maxTrees = 720;
 
-  // Tropical Roadside Trees
-  const maxTrees = 380;
+  const glassInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), glassMat, maxGlass);
+  const crownInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.68, 0.12, 0.68), roofMechMat, maxGlass);
+  const aptInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), aptMat, maxApt);
+  const commInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), commMat, maxComm);
+  const resInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), resMat, maxRes);
+  const roofCapInst = new THREE.InstancedMesh(new THREE.ConeGeometry(0.76, 0.45, 4), roofTerracottaMat, maxRes);
+
   const trunkInst = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.22, 0.34, 4.2, 6),
     new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.92 }),
@@ -478,7 +535,7 @@ export function buildJakartaCity(
   let ti = 0;
   const tintColor = new THREE.Color();
 
-  const stepCount = 96;
+  const stepCount = 200;
   for (let i = 0; i < stepCount; i++) {
     const s = (i / stepCount) * track.totalLength;
     track.centerCurve.getPointAt(THREE.MathUtils.clamp(s / track.totalLength, 0.001, 0.999), pos);
@@ -499,10 +556,10 @@ export function buildJakartaCity(
 
     [-1, 1].forEach((side) => {
       if (ti < maxTrees && rand() > 0.14) {
-        const tx = pos.x + right.x * (side * (18.6 + rand() * 3.5));
-        const tz = pos.z + right.z * (side * (18.6 + rand() * 3.5));
-        if (isClearOfTrack(tx, tz, 17)) {
-          const sc = 0.8 + rand() * 0.6;
+        const tx = pos.x + right.x * (side * (19.2 + rand() * 4.2));
+        const tz = pos.z + right.z * (side * (19.2 + rand() * 4.2));
+        if (isClearOfTrack(tx, tz, 17.5)) {
+          const sc = 0.8 + rand() * 0.65;
           dummy.position.set(tx, 2.1 * sc, tz);
           dummy.rotation.set(0, rand() * Math.PI, 0);
           dummy.scale.set(sc, sc, sc);
@@ -518,19 +575,20 @@ export function buildJakartaCity(
         }
       }
 
+      // Asymmetric variation factor so left (-1) and right (+1) city heights/styles never look mirror-cloned!
+      const asymBias = side > 0 ? 1.12 : 0.88;
       for (let row = 0; row < 2; row++) {
-        const distOut = (row === 0 ? 48 : 104) + rand() * 28;
-        const bx = pos.x + right.x * (side * distOut) + (rand() - 0.5) * 14;
-        const bz = pos.z + right.z * (side * distOut) + (rand() - 0.5) * 14;
-        const w = 18 + rand() * 22;
-        const d = 18 + rand() * 22;
+        const distOut = (row === 0 ? 48 : 108) + rand() * 32;
+        const bx = pos.x + right.x * (side * distOut) + (rand() - 0.5) * 16;
+        const bz = pos.z + right.z * (side * distOut) + (rand() - 0.5) * 16;
+        const w = 18 + rand() * 24;
+        const d = 18 + rand() * 24;
         const yaw = Math.atan2(tan.x, tan.z);
-        // Never allow any procedural building or roof to intrude on viaducts or stations!
-        const minClear = Math.max(w, d) * 0.62 + 22;
+        const minClear = Math.max(w, d) * 0.64 + 23;
         if (!isClearOfTrack(bx, bz, minClear)) continue;
 
-        if (density >= 0.8 && gi < 200 && rand() < 0.72) {
-          const h = (row === 0 ? 45 : 75) + rand() * (density * 115);
+        if (density >= 0.78 && gi < maxGlass && rand() < (side > 0 ? 0.74 : 0.52)) {
+          const h = ((row === 0 ? 45 : 75) + rand() * (density * 115)) * asymBias;
           dummy.position.set(bx, h / 2, bz);
           dummy.rotation.set(0, yaw, 0);
           dummy.scale.set(w, h, d);
@@ -539,14 +597,13 @@ export function buildJakartaCity(
           tintColor.setHSL(0.56 + rand() * 0.08, 0.14, 0.78 + rand() * 0.2);
           glassInst.setColorAt(gi, tintColor);
 
-          // Stepped mechanical crown on skyscraper roof
           dummy.position.set(bx, h + 3.5, bz);
           dummy.scale.set(w, 55, d);
           dummy.updateMatrix();
           crownInst.setMatrixAt(gi, dummy.matrix);
           gi++;
-        } else if (density >= 0.62 && ai < 160 && rand() < 0.45) {
-          const h = 28 + rand() * 44;
+        } else if (density >= 0.6 && ai < maxApt && rand() < 0.46) {
+          const h = (26 + rand() * 44) * asymBias;
           dummy.position.set(bx, h / 2, bz);
           dummy.rotation.set(0, yaw, 0);
           dummy.scale.set(w * 0.95, h, d * 0.8);
@@ -555,7 +612,7 @@ export function buildJakartaCity(
           tintColor.setHSL(0.08 + rand() * 0.1, 0.06, 0.82 + rand() * 0.15);
           aptInst.setColorAt(ai, tintColor);
           ai++;
-        } else if (density >= 0.5 && ci < 200 && rand() < 0.68) {
+        } else if (density >= 0.48 && ci < maxComm && rand() < 0.68) {
           const h = 14 + rand() * 24;
           dummy.position.set(bx, h / 2, bz);
           dummy.rotation.set(0, yaw, 0);
@@ -565,7 +622,7 @@ export function buildJakartaCity(
           tintColor.setHSL(0.07 + rand() * 0.1, 0.1, 0.74 + rand() * 0.22);
           commInst.setColorAt(ci, tintColor);
           ci++;
-        } else if (ri < 220) {
+        } else if (ri < maxRes) {
           const h = 6 + rand() * 10;
           dummy.position.set(bx, h / 2, bz);
           dummy.rotation.set(0, yaw, 0);
@@ -575,7 +632,6 @@ export function buildJakartaCity(
           tintColor.setHSL(0.08 + rand() * 0.08, 0.14, 0.78 + rand() * 0.18);
           resInst.setColorAt(ri, tintColor);
 
-          // Terracotta Indonesian pitched roof (limas)
           dummy.position.set(bx, h + h * 0.22, bz);
           dummy.rotation.set(0, yaw + Math.PI / 4, 0);
           dummy.scale.set(w * 0.74, h * 0.9, d * 0.76);
@@ -602,35 +658,33 @@ export function buildJakartaCity(
     group.add(im);
   });
 
-  // ===== REAL-WORLD GEOGRAPHIC RECONSTRUCTIONS =====
-  // Animated KRL Commuterline train running at Manggarai ground level!
+  // ===== REALISTIC CORRIDOR LANDMARKS, BRIDGES, RIVERS & SEPARATE KRL TRACK =====
   let krlTrain: THREE.Group | null = null;
-  let krlBaseZ = 0;
-  let krlCenterX = 0;
+  let krlAnchorPos = new THREE.Vector3();
+  let krlAnchorTan = new THREE.Vector3(0, 0, -1);
   let krlPhase = 0;
 
   // Tol Jagorawi parallel highway corridor along Cibubur (Harjamukti -> Cawang)
   if (route.id === 'jabodebek_cibubur') {
-    const tollPts = route.stations.slice(0, 5).map((st) => new THREE.Vector3(st.x + 28, 0.35, st.z));
+    const tollPts = route.stations.slice(0, 5).map((st) => new THREE.Vector3(st.x + 30, 0.35, st.z));
     for (let i = 0; i < tollPts.length - 1; i++) {
       const a = tollPts[i];
       const b = tollPts[i + 1];
       const len = a.distanceTo(b);
       const mid = a.clone().lerp(b, 0.5);
-      const seg = new THREE.Mesh(new THREE.BoxGeometry(20, 0.4, len + 8), roadMat);
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(20, 0.4, len + 12), roadMat);
       seg.position.copy(mid);
       seg.lookAt(b);
       const barrier = new THREE.Mesh(
-        new THREE.BoxGeometry(0.6, 1.1, len + 8),
+        new THREE.BoxGeometry(0.6, 1.1, len + 12),
         new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85 }),
       );
       barrier.position.set(mid.x, 0.9, mid.z);
       barrier.lookAt(b.x, 0.9, b.z);
       group.add(seg, barrier);
     }
-    // Green Tol Jagorawi overhead sign gantry
     const signGantry = new THREE.Group();
-    signGantry.position.set(route.stations[1].x + 28, 0, route.stations[1].z - 120);
+    signGantry.position.set(route.stations[1].x + 30, 0, route.stations[1].z - 160);
     const sBar = new THREE.Mesh(
       new THREE.BoxGeometry(18, 2.2, 0.4),
       new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.5 }),
@@ -643,9 +697,101 @@ export function buildJakartaCity(
     });
     signGantry.add(sBar);
     group.add(signGantry);
+
+    // Mid-corridor perpendicular Kali Ciliwung crossing near Ciliwung Station
+    const ciliwungSt = route.stations[5];
+    if (ciliwungSt) {
+      const riverCross = buildCanalSegment(ciliwungSt.x, ciliwungSt.z + 180, 360, 26, Math.PI / 2.2, waterMat, embankmentMat);
+      group.add(riverCross);
+    }
+
+    // Roadway overpass flyover flanking Simpang Cawang cleanly below viaduct deck
+    const cawangSt = route.stations[4];
+    if (cawangSt) {
+      const flyover = new THREE.Mesh(new THREE.BoxGeometry(14, 0.8, 340), roadMat);
+      flyover.position.set(cawangSt.x - 42, 6.4, cawangSt.z);
+      flyover.rotation.y = 0.42;
+      group.add(flyover);
+    }
   }
 
-  // Signature Authentic District Landmarks & Waterways (strictly offset perpendicular to track tangent!)
+  // Separate Matraman -> Manggarai Ground-Level KRL Commuter Line Track Corridor (+right side)
+  if (route.id === 'jakarta_kg_manggarai') {
+    const matIdx = route.stations.findIndex((s) => s.id === 'matraman');
+    const mgrIdx = route.stations.findIndex((s) => s.id === 'manggarai');
+    if (matIdx >= 0 && mgrIdx > matIdx) {
+      const sStart = track.stationDistances[matIdx] - 80;
+      const sEnd = track.stationDistances[mgrIdx] + 220;
+      const krlSpanLen = Math.max(400, sEnd - sStart);
+      const krlSegs = Math.ceil(krlSpanLen / 35);
+      const ballastMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.94 });
+      const krlRailMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.88, roughness: 0.28 });
+
+      for (let ks = 0; ks < krlSegs; ks++) {
+        const sSample = THREE.MathUtils.clamp(sStart + (ks + 0.5) * 35, 10, track.totalLength - 10);
+        track.centerCurve.getPointAt(sSample / track.totalLength, pos);
+        track.centerCurve.getTangentAt(sSample / track.totalLength, tan).normalize();
+        tan.y = 0;
+        tan.normalize();
+        right.crossVectors(tan, up).normalize();
+
+        const cx = pos.x + right.x * 36;
+        const cz = pos.z + right.z * 36;
+        const kYaw = Math.atan2(tan.x, tan.z);
+
+        const ballast = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.36, 36), ballastMat);
+        ballast.position.set(cx, 0.18, cz);
+        ballast.rotation.y = kYaw;
+        group.add(ballast);
+
+        [-2.8, -1.4, 1.4, 2.8].forEach((rOff) => {
+          const rMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.16, 36), krlRailMat);
+          rMesh.position.set(cx + right.x * rOff, 0.42, cz + right.z * rOff);
+          rMesh.rotation.y = kYaw;
+          group.add(rMesh);
+        });
+
+        if (ks % 2 === 0) {
+          const portal = new THREE.Group();
+          portal.position.set(cx, 0, cz);
+          portal.rotation.y = kYaw;
+          const pL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 6.2, 0.26), gantryMat);
+          pL.position.set(-4.6, 3.1, 0);
+          const pR = new THREE.Mesh(new THREE.BoxGeometry(0.26, 6.2, 0.26), gantryMat);
+          pR.position.set(4.6, 3.1, 0);
+          const cross = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.22, 0.24), gantryMat);
+          cross.position.set(0, 6.1, 0);
+          portal.add(pL, pR, cross);
+          group.add(portal);
+        }
+      }
+
+      // Dedicated articulated KRL Commuterline moving along its own separate track corridor
+      const sKrlMid = (sStart + sEnd) * 0.52;
+      track.centerCurve.getPointAt(THREE.MathUtils.clamp(sKrlMid / track.totalLength, 0.01, 0.99), pos);
+      track.centerCurve.getTangentAt(THREE.MathUtils.clamp(sKrlMid / track.totalLength, 0.01, 0.99), krlAnchorTan).normalize();
+      krlAnchorTan.y = 0;
+      krlAnchorTan.normalize();
+      right.crossVectors(krlAnchorTan, up).normalize();
+      krlAnchorPos.set(pos.x + right.x * 36, 1.9, pos.z + right.z * 36);
+
+      krlTrain = new THREE.Group();
+      const krlMat = new THREE.MeshStandardMaterial({ map: textures.krlLivery, roughness: 0.32, metalness: 0.52 });
+      const krlRoofMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5 });
+      for (let c = 0; c < 5; c++) {
+        const car = new THREE.Mesh(new THREE.BoxGeometry(2.85, 3.35, 17.5), krlMat);
+        car.position.z = c * 18.2 - 36.4;
+        const ac = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.32, 3.2), krlRoofMat);
+        ac.position.set(0, 1.82, car.position.z);
+        krlTrain.add(car, ac);
+      }
+      krlTrain.position.copy(krlAnchorPos);
+      krlTrain.rotation.y = Math.atan2(krlAnchorTan.x, krlAnchorTan.z);
+      group.add(krlTrain);
+    }
+  }
+
+  // Signature Authentic District Landmarks & Asymmetric Two-Way Corridor Environments
   route.stations.forEach((st, stIdx) => {
     const lm = new THREE.Group();
     const sDist = track.stationDistances[stIdx];
@@ -657,8 +803,148 @@ export function buildJakartaCity(
     right.crossVectors(tan, up).normalize();
     const stYaw = Math.atan2(tan.x, tan.z);
 
-    if (st.landmark === 'manggarai') {
-      const canal = buildCanalSegment(st.x - right.x * 46, st.z - right.z * 46, 340, 26, stYaw, waterMat, embankmentMat);
+    if (st.landmark === 'matraman') {
+      // ASYMMETRIC LEFT (-right): Gedung Mie Gacoan Matraman (iconic crimson/cyan signboard + dining pavilion)
+      const gacoanX = st.x - right.x * 46;
+      const gacoanZ = st.z - right.z * 46;
+      if (isClearOfTrack(gacoanX, gacoanZ, 30)) {
+        const gacoanGroup = new THREE.Group();
+        gacoanGroup.position.set(gacoanX, 0, gacoanZ);
+        gacoanGroup.rotation.y = stYaw;
+
+        const baseDeck = new THREE.Mesh(
+          new THREE.BoxGeometry(28, 0.5, 36),
+          new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 }),
+        );
+        baseDeck.position.y = 0.25;
+        const mainHall = new THREE.Mesh(
+          new THREE.BoxGeometry(19, 8.8, 25),
+          new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.42 }),
+        );
+        mainHall.position.set(-2, 4.9, 0);
+        const neonBand = new THREE.Mesh(
+          new THREE.BoxGeometry(20.2, 1.4, 26.2),
+          new THREE.MeshStandardMaterial({ color: 0xec4899, emissive: 0xdb2777, emissiveIntensity: 0.45 }),
+        );
+        neonBand.position.set(-2, 8.5, 0);
+        const cyanRoofTrim = new THREE.Mesh(
+          new THREE.BoxGeometry(20.6, 0.65, 26.6),
+          new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0891b2, emissiveIntensity: 0.4 }),
+        );
+        cyanRoofTrim.position.set(-2, 9.6, 0);
+
+        const gacoanTex = makeSignboardTexture('MIE GACOAN', 'CABANG MATRAMAN · PEDASNYA NAGIH', '#be185d', '#06b6d4');
+        signTextures.push(gacoanTex);
+        const signMat = new THREE.MeshBasicMaterial({ map: gacoanTex });
+        const signBoard = new THREE.Mesh(new THREE.BoxGeometry(0.4, 3.6, 15.5), signMat);
+        signBoard.position.set(8.2, 7.6, 0);
+
+        const canopy = new THREE.Mesh(
+          new THREE.BoxGeometry(7.5, 0.3, 18),
+          new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 }),
+        );
+        canopy.position.set(10.5, 4.0, 0);
+
+        gacoanGroup.add(baseDeck, mainHall, neonBand, cyanRoofTrim, signBoard, canopy);
+        group.add(gacoanGroup);
+      }
+
+      // ASYMMETRIC RIGHT (+right): Kompleks Olahraga / GOR Matraman (dome stadium + court apron)
+      const gorX = st.x + right.x * 64;
+      const gorZ = st.z + right.z * 64;
+      if (isClearOfTrack(gorX, gorZ, 36)) {
+        const gorGroup = new THREE.Group();
+        gorGroup.position.set(gorX, 0, gorZ);
+        gorGroup.rotation.y = stYaw;
+
+        const fieldCourt = new THREE.Mesh(
+          new THREE.BoxGeometry(34, 0.4, 52),
+          new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.85 }),
+        );
+        fieldCourt.position.set(-8, 0.2, -12);
+        const trackOval = new THREE.Mesh(
+          new THREE.BoxGeometry(38, 0.26, 56),
+          new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.88 }),
+        );
+        trackOval.position.set(-8, 0.14, -12);
+
+        const stadiumBody = new THREE.Mesh(
+          new THREE.BoxGeometry(32, 13, 40),
+          new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.42 }),
+        );
+        stadiumBody.position.set(6, 6.5, 22);
+        const stadiumRoof = new THREE.Mesh(
+          new THREE.CylinderGeometry(16, 18, 38, 12, 1, false, 0, Math.PI),
+          new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.32, metalness: 0.35 }),
+        );
+        stadiumRoof.rotation.z = Math.PI / 2;
+        stadiumRoof.rotation.y = Math.PI / 2;
+        stadiumRoof.position.set(6, 13.0, 22);
+
+        const gorTex = makeSignboardTexture('KOMPLEKS OLAHRAGA', 'GOR & STADION MATRAMAN', '#0369a1', '#facc15');
+        signTextures.push(gorTex);
+        const gorSign = new THREE.Mesh(new THREE.BoxGeometry(0.4, 2.8, 13), new THREE.MeshBasicMaterial({ map: gorTex }));
+        gorSign.position.set(-10.5, 10.2, 22);
+
+        gorGroup.add(trackOval, fieldCourt, stadiumBody, stadiumRoof, gorSign);
+        group.add(gorGroup);
+      }
+    } else if (st.landmark === 'proklamasi') {
+      // ASYMMETRIC LEFT (-right): Pasar Rumput multi-level district + Sungai Ciliwung embankment
+      const pasarRumputX = st.x - right.x * 58;
+      const pasarRumputZ = st.z - right.z * 58;
+      if (isClearOfTrack(pasarRumputX, pasarRumputZ, 34)) {
+        const prGroup = new THREE.Group();
+        prGroup.position.set(pasarRumputX, 0, pasarRumputZ);
+        prGroup.rotation.y = stYaw;
+        const marketLow = new THREE.Mesh(new THREE.BoxGeometry(34, 14, 54), commMat);
+        marketLow.position.y = 7;
+        const towerUpper = new THREE.Mesh(new THREE.BoxGeometry(24, 34, 40), aptMat);
+        towerUpper.position.set(-2, 31, 0);
+        const prTex = makeSignboardTexture('PASAR RUMPUT', 'KAWASAN NIAGA & RUSUN', '#92400e', '#fbbf24');
+        signTextures.push(prTex);
+        const prSign = new THREE.Mesh(new THREE.BoxGeometry(0.4, 3.0, 14), new THREE.MeshBasicMaterial({ map: prTex }));
+        prSign.position.set(17.5, 11.2, 0);
+        prGroup.add(marketLow, towerUpper, prSign);
+        group.add(prGroup);
+      }
+
+      // River canal parallel strictly on LEFT (-right) side between Matraman and Manggarai
+      const canalLeft = buildCanalSegment(st.x - right.x * 32, st.z - right.z * 32, 460, 20, stYaw, waterMat, embankmentMat);
+      group.add(canalLeft);
+
+      // ASYMMETRIC RIGHT (+right): Kawasan Polisi Militer (Pomdam) walled official zone + flagpole
+      const pmX = st.x + right.x * 62;
+      const pmZ = st.z + right.z * 62;
+      if (isClearOfTrack(pmX, pmZ, 34)) {
+        const pmGroup = new THREE.Group();
+        pmGroup.position.set(pmX, 0, pmZ);
+        pmGroup.rotation.y = stYaw;
+        const hq = new THREE.Mesh(
+          new THREE.BoxGeometry(26, 12, 42),
+          new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.5 }),
+        );
+        hq.position.y = 6;
+        const trimBand = new THREE.Mesh(
+          new THREE.BoxGeometry(26.6, 2.2, 42.6),
+          new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.35 }),
+        );
+        trimBand.position.y = 11.2;
+        const perimeterWall = new THREE.Mesh(
+          new THREE.BoxGeometry(1.0, 3.2, 54),
+          new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.8 }),
+        );
+        perimeterWall.position.set(-16, 1.6, 0);
+        const pmTex = makeSignboardTexture('POLISI MILITER', 'AREA KOMANDO POMDAM', '#1e3a8a', '#facc15');
+        signTextures.push(pmTex);
+        const pmSign = new THREE.Mesh(new THREE.BoxGeometry(0.4, 2.6, 12.5), new THREE.MeshBasicMaterial({ map: pmTex }));
+        pmSign.position.set(-16.6, 3.8, 0);
+        pmGroup.add(hq, trimBand, perimeterWall, pmSign);
+        group.add(pmGroup);
+      }
+    } else if (st.landmark === 'manggarai') {
+      // ASYMMETRIC LEFT (-right): Sungai Ciliwung & Pintu Air Manggarai
+      const canal = buildCanalSegment(st.x - right.x * 46, st.z - right.z * 46, 520, 26, stYaw, waterMat, embankmentMat);
       group.add(canal);
 
       const sluiceX = st.x - right.x * 46;
@@ -668,49 +954,38 @@ export function buildJakartaCity(
       sluice.rotation.y = stYaw;
       group.add(sluice);
 
-      const pasarayaX = st.x + right.x * 68;
-      const pasarayaZ = st.z + right.z * 68;
-      const pasaraya = new THREE.Mesh(new THREE.BoxGeometry(44, 28, 52), commMat);
-      pasaraya.position.set(pasarayaX, 14, pasarayaZ);
+      // ASYMMETRIC RIGHT (+right): Pasaraya Manggarai + KRL Depot Shed alongside separate KRL track
+      const pasarayaX = st.x + right.x * 74;
+      const pasarayaZ = st.z + right.z * 74;
+      const pasaraya = new THREE.Mesh(new THREE.BoxGeometry(44, 30, 56), commMat);
+      pasaraya.position.set(pasarayaX, 15, pasarayaZ);
       pasaraya.rotation.y = stYaw;
+      const pasTex = makeSignboardTexture('PASARAYA', 'PUSAT BELANJA MANGGARAI', '#0f766e', '#fbbf24');
+      signTextures.push(pasTex);
       const pSign = new THREE.Mesh(
-        new THREE.BoxGeometry(45, 2.4, 53),
-        new THREE.MeshStandardMaterial({ color: 0x0f766e, emissive: 0x0d9488, emissiveIntensity: 0.4 }),
+        new THREE.BoxGeometry(0.5, 4.2, 20),
+        new THREE.MeshBasicMaterial({ map: pasTex }),
       );
-      pSign.position.set(pasarayaX, 24, pasarayaZ);
+      pSign.position.set(pasarayaX - right.x * 22.4, 24, pasarayaZ - right.z * 22.4);
       pSign.rotation.y = stYaw;
       group.add(pasaraya, pSign);
 
-      const shedX = st.x + right.x * 48;
-      const shedZ = st.z + right.z * 48;
+      const shedX = st.x + right.x * 36;
+      const shedZ = st.z + right.z * 36;
       const krlShed = new THREE.Mesh(
-        new THREE.BoxGeometry(32, 11, 88),
+        new THREE.BoxGeometry(20, 10, 96),
         new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 }),
       );
-      krlShed.position.set(shedX, 5.5, shedZ);
+      krlShed.position.set(shedX, 5.0, shedZ);
       krlShed.rotation.y = stYaw;
       group.add(krlShed);
-
-      krlTrain = new THREE.Group();
-      const krlMat = new THREE.MeshStandardMaterial({ map: textures.krlLivery, roughness: 0.35, metalness: 0.5 });
-      for (let c = 0; c < 4; c++) {
-        const car = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.4, 17.5), krlMat);
-        car.position.z = c * 18.2 - 27;
-        krlTrain.add(car);
-      }
-      krlCenterX = st.x + right.x * 36;
-      krlBaseZ = st.z + right.z * 36;
-      krlTrain.position.set(krlCenterX, 1.85, krlBaseZ);
-      krlTrain.rotation.y = stYaw;
-      group.add(krlTrain);
     } else if (st.landmark === 'dukuh_atas' || st.landmark === 'sudirman_hi') {
       if (st.landmark === 'dukuh_atas') {
-        const bkbX = st.x - right.x * 52;
-        const bkbZ = st.z - right.z * 52;
-        const bkb = buildCanalSegment(bkbX, bkbZ, 320, 28, stYaw, waterMat, embankmentMat);
+        const bkbX = st.x - right.x * 54;
+        const bkbZ = st.z - right.z * 54;
+        const bkb = buildCanalSegment(bkbX, bkbZ, 380, 28, stYaw, waterMat, embankmentMat);
         group.add(bkb);
 
-        // Sweeping JPM Serambi Temu pedestrian skybridge raised safely above viaduct & train envelope (y >= 19.6m!)
         const jpm = new THREE.Group();
         jpm.position.set(st.x, 19.8, st.z);
         jpm.rotation.y = stYaw;
@@ -726,7 +1001,7 @@ export function buildJakartaCity(
         group.add(jpm);
       }
 
-      const h = st.landmark === 'dukuh_atas' ? 205 : 172;
+      const h = st.landmark === 'dukuh_atas' ? 210 : 176;
       const tower = new THREE.Mesh(new THREE.BoxGeometry(34, h, 34), glassMat);
       tower.position.y = h / 2;
       const step = new THREE.Mesh(new THREE.BoxGeometry(24, 24, 24), glassMat);
@@ -742,26 +1017,41 @@ export function buildJakartaCity(
       );
       beacon.position.y = h + 60;
       lm.add(tower, step, spire, beacon);
-      const tSide = st.landmark === 'dukuh_atas' ? 66 : -68;
+      const tSide = st.landmark === 'dukuh_atas' ? 68 : -70;
       lm.position.set(st.x + right.x * tSide, 0, st.z + right.z * tSide);
       lm.rotation.y = stYaw;
       group.add(lm);
     } else if (st.landmark === 'pancoran') {
-      const arch = new THREE.Mesh(new THREE.BoxGeometry(4, 25, 4), embankmentMat);
-      arch.position.set(0, 12.5, 0);
-      arch.rotation.z = -0.32;
-      const fig = new THREE.Mesh(
-        new THREE.ConeGeometry(2.6, 10, 6),
-        new THREE.MeshStandardMaterial({ color: 0x374151, metalness: 0.8, roughness: 0.3 }),
+      // Prominent elevated Monumen Patung Dirgantara (Patung Pancoran) clearly visible from cab & passenger windows!
+      const pedestal = new THREE.Mesh(
+        new THREE.CylinderGeometry(6.5, 8.2, 3.6, 16),
+        new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.72 }),
       );
-      fig.position.set(4.8, 26, 0);
-      fig.rotation.z = -1.1;
-      lm.add(arch, fig);
-      lm.position.set(st.x + right.x * 46, 0, st.z + right.z * 46);
+      pedestal.position.set(0, 1.8, 0);
+      const crescentCurve = new THREE.Mesh(
+        new THREE.TorusGeometry(15, 1.85, 10, 20, Math.PI * 0.56),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6 }),
+      );
+      crescentCurve.position.set(-4, 15.5, 0);
+      crescentCurve.rotation.z = -0.35;
+
+      const bronzeMat = new THREE.MeshStandardMaterial({ color: 0x5c4734, metalness: 0.78, roughness: 0.34 });
+      const statueBody = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.55, 7.6, 8), bronzeMat);
+      statueBody.position.set(7.5, 29.8, 0);
+      statueBody.rotation.z = -1.12;
+      const statueHead = new THREE.Mesh(new THREE.SphereGeometry(1.3, 10, 8), bronzeMat);
+      statueHead.position.set(11.0, 31.6, 0);
+      const armPoint = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.58, 5.5, 8), bronzeMat);
+      armPoint.position.set(13.8, 32.8, 0);
+      armPoint.rotation.z = -1.18;
+
+      lm.add(pedestal, crescentCurve, statueBody, statueHead, armPoint);
+      lm.position.set(st.x + right.x * 42, 0, st.z + right.z * 42);
+      lm.rotation.y = stYaw;
       group.add(lm);
     } else if (st.landmark === 'tmii') {
       const shell = new THREE.Mesh(
-        new THREE.SphereGeometry(20, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+        new THREE.SphereGeometry(22, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2),
         new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.58, roughness: 0.3 }),
       );
       shell.scale.set(1.3, 0.9, 1.0);
@@ -770,12 +1060,12 @@ export function buildJakartaCity(
       group.add(lm);
     } else if (st.landmark === 'velodrome') {
       const bowl = new THREE.Mesh(
-        new THREE.CylinderGeometry(30, 34, 16, 22),
+        new THREE.CylinderGeometry(30, 34, 16, 20),
         new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.42, metalness: 0.28 }),
       );
       bowl.position.y = 8;
       const roof = new THREE.Mesh(
-        new THREE.TorusGeometry(24, 6, 10, 26),
+        new THREE.TorusGeometry(24, 6, 8, 22),
         new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.3 }),
       );
       roof.rotation.x = Math.PI / 2;
@@ -784,8 +1074,6 @@ export function buildJakartaCity(
       lm.position.set(st.x + right.x * 72, 0, st.z + right.z * 72);
       group.add(lm);
     } else if (st.landmark === 'kelapa_gading') {
-      // Strictly perpendicular to Boulevard Utara & Boulevard Selatan diagonal track!
-      // Keeps Pegangsaan Dua, Boulevard Utara, and Boulevard Selatan platforms & rails 100% OPEN with zero wall blocking!
       const mallOff = 74;
       const mallX = st.x - right.x * mallOff;
       const mallZ = st.z - right.z * mallOff;
@@ -802,7 +1090,6 @@ export function buildJakartaCity(
         lm.rotation.y = stYaw;
         group.add(lm);
       }
-      // SPBU red-white fuel canopy well clear on the opposite side of the boulevard
       const spbuX = st.x + right.x * 52;
       const spbuZ = st.z + right.z * 52;
       if (isClearOfTrack(spbuX, spbuZ, 38)) {
@@ -858,7 +1145,7 @@ export function buildJakartaCity(
     }
   });
 
-  // Animated Traffic Vehicles Pool (9 types + dynamic brake lights!)
+  // ===== ANIMATED LANE-ORGANIZED TRAFFIC VEHICLES (ZERO OVERLAPPING!) =====
   const vehicleHeadMat = new THREE.MeshBasicMaterial({ color: 0xfff7ed });
   const typeWeights: VehicleType[] = [
     'car', 'car', 'car', 'car',
@@ -872,34 +1159,63 @@ export function buildJakartaCity(
     'police',
   ];
 
-  const maxVehicles = 96;
+  // Partition vehicles into 6 dedicated non-overlapping directional lanes (dir ±1, lane 0..2)
+  const maxVehicles = 108;
+  const laneBuckets: MovingVehicle[][] = [[], [], [], [], [], []];
   const vehicles: MovingVehicle[] = [];
   for (let i = 0; i < maxVehicles; i++) {
     const type = typeWeights[i % typeWeights.length];
-    const built = makeVehicleMesh(type, vehicleHeadMat);
+    const built = makeVehicleMesh(type, vehicleHeadMat, rand);
     const dir: 1 | -1 = i % 2 === 0 ? 1 : -1;
-    const laneIdx = i % 3;
-    const laneOffset = dir * (4.2 + laneIdx * 3.1);
+    // TransJakarta & City Buses strictly keep inner bus/heavy lanes; motorcycles outer/shoulder lane
+    const laneIdx =
+      type === 'transjakarta' || type === 'city_bus'
+        ? 0
+        : type === 'motorcycle'
+          ? 2
+          : (i % 2) + 1;
+    const laneOffset = dir * (4.1 + laneIdx * 3.15);
     const baseSpeed =
-      type === 'motorcycle' ? 14 + rand() * 5 :
-      type === 'transjakarta' || type === 'city_bus' || type === 'truck' ? 8.5 + rand() * 3.5 :
-      type === 'ambulance' || type === 'police' ? 15.5 + rand() * 4 :
-      11.5 + rand() * 5;
+      type === 'motorcycle' ? 14.5 + rand() * 4.0 :
+      type === 'transjakarta' || type === 'city_bus' || type === 'truck' ? 9.0 + rand() * 3.0 :
+      type === 'ambulance' || type === 'police' ? 15.5 + rand() * 3.5 :
+      12.0 + rand() * 4.2;
+
+    const bucketIdx = (dir === 1 ? 0 : 3) + laneIdx;
+    const slotInLane = laneBuckets[bucketIdx].length;
+    const sInit = ((slotInLane + 0.5) / 22) * track.totalLength;
+
     group.add(built.group);
-    vehicles.push({
+    const v: MovingVehicle = {
       mesh: built.group,
-      s: rand() * track.totalLength,
+      s: sInit,
+      laneIdx,
       laneOffset,
       dir,
+      lengthM: getVehicleLength(type),
       baseSpeed,
       currentSpeed: baseSpeed,
       type,
       tailMat: built.tailMat,
       sirenBar: built.sirenMat,
-    });
+    };
+    vehicles.push(v);
+    laneBuckets[bucketIdx].push(v);
   }
 
   let simClock = 0;
+  let currentQuality: GraphicsQuality = 'medium';
+
+  const setGraphicsQuality = (quality: GraphicsQuality) => {
+    currentQuality = quality;
+    const showSecondaryProps = quality !== 'low';
+    trunkInst.visible = quality !== 'low' || ti > 0;
+    canopyInst.visible = true;
+    crownInst.visible = showSecondaryProps;
+    trafficGates.forEach((g, idx) => {
+      g.group.visible = quality === 'low' ? idx % 2 === 0 : true;
+    });
+  };
 
   const updateTraffic = (
     dt: number,
@@ -907,22 +1223,26 @@ export function buildJakartaCity(
     nightFactor: number,
     rainFactor: number,
     densityScale: number,
+    playerS = track.totalLength * 0.5,
+    drawDistance = 1450,
   ) => {
     simClock += dt;
-
-    // Gentle scrolling ripple on Jakarta river/canal water
     textures.waterMap.offset.y += dt * 0.14;
 
-    // Move KRL Commuterline at Manggarai
     if (krlTrain) {
-      krlPhase += dt * 0.18;
-      krlTrain.position.z = krlBaseZ + Math.sin(krlPhase) * 85;
-      krlTrain.position.x = krlCenterX;
+      krlPhase += dt * 0.16;
+      const offset = Math.sin(krlPhase) * 260;
+      krlTrain.position.set(
+        krlAnchorPos.x + krlAnchorTan.x * offset,
+        1.9,
+        krlAnchorPos.z + krlAnchorTan.z * offset,
+      );
     }
 
     const cycle = 21.5;
     const activeRedS: number[] = [];
     trafficGates.forEach((gate, idx) => {
+      if (!gate.group.visible) return;
       const phase = (simClock + idx * 5.2) % cycle;
       const isGreen = phase < 12;
       const isYellow = phase >= 12 && phase < 14.5;
@@ -936,50 +1256,98 @@ export function buildJakartaCity(
     const glow = Math.max(nightFactor, rainFactor * 0.7);
     vehicleHeadMat.color.setRGB(0.85 + glow * 0.15, 0.85 + glow * 0.12, 0.75 + glow * 0.1);
 
-    const activeCount = Math.min(maxVehicles, Math.round(maxVehicles * (0.5 + rushFactor * 0.42) * densityScale));
+    const qualityFactor = currentQuality === 'low' ? 0.55 : currentQuality === 'medium' ? 0.8 : 1.0;
+    const activeCount = Math.min(
+      maxVehicles,
+      Math.round(maxVehicles * (0.48 + rushFactor * 0.45) * densityScale * qualityFactor),
+    );
+    const activeCullRadius = Math.max(700, Math.min(drawDistance * 0.85, 1650));
 
-    for (let i = 0; i < vehicles.length; i++) {
-      const v = vehicles[i];
-      v.mesh.visible = i < activeCount;
-      if (!v.mesh.visible) continue;
+    // Enforce clean non-overlapping headway per lane bucket!
+    const activeSet = new Set<MovingVehicle>();
+    for (let i = 0; i < activeCount; i++) {
+      activeSet.add(vehicles[i]);
+    }
 
-      let mustStop = false;
-      if (v.type !== 'ambulance' && v.type !== 'police') {
-        for (const rS of activeRedS) {
-          const distAhead = v.dir === 1 ? rS - v.s : v.s - rS;
-          if (distAhead > 4 && distAhead < 24) {
-            mustStop = true;
-            break;
-          }
+    for (const bucket of laneBuckets) {
+      const visibleInBucket: MovingVehicle[] = [];
+      for (const v of bucket) {
+        if (!activeSet.has(v)) {
+          v.mesh.visible = false;
+          continue;
         }
+        visibleInBucket.push(v);
       }
 
-      const rainSlow = 1 - rainFactor * 0.2;
-      const rushSlow = 1 - rushFactor * 0.25;
-      const targetSpeed = mustStop ? 0 : v.baseSpeed * rainSlow * rushSlow;
-      v.currentSpeed = THREE.MathUtils.damp(v.currentSpeed, targetSpeed, 3.8, dt);
+      if (visibleInBucket.length === 0) continue;
+      // Sort along travel direction so index k is cleanly behind index k+1
+      visibleInBucket.sort((a, b) => (a.dir === 1 ? a.s - b.s : b.s - a.s));
 
-      // Dynamic bright brake lights when braking/stopped!
-      v.tailMat.color.setHex(mustStop || v.currentSpeed < targetSpeed - 1.5 ? 0xff1f1f : nightFactor > 0.35 ? 0xdc2626 : 0x6b1414);
+      for (let k = 0; k < visibleInBucket.length; k++) {
+        const v = visibleInBucket[k];
+        let mustSlowOrStop = false;
+        let capSpeed = v.baseSpeed;
 
-      v.s += v.dir * v.currentSpeed * dt;
-      if (v.s > track.totalLength - 4) v.s = 6;
-      if (v.s < 4) v.s = track.totalLength - 6;
+        if (v.type !== 'ambulance' && v.type !== 'police') {
+          for (const rS of activeRedS) {
+            const distAhead = v.dir === 1 ? rS - v.s : v.s - rS;
+            if (distAhead > 4 && distAhead < 24) {
+              mustSlowOrStop = true;
+              break;
+            }
+          }
+        }
 
-      track.centerCurve.getPointAt(THREE.MathUtils.clamp(v.s / track.totalLength, 0.001, 0.999), pos);
-      track.centerCurve.getTangentAt(THREE.MathUtils.clamp(v.s / track.totalLength, 0.001, 0.999), tan).normalize();
-      tan.y = 0;
-      tan.normalize();
-      right.crossVectors(tan, up).normalize();
+        // Maintain safe longitudinal headway gap behind leader in same lane (zero passing-through!)
+        const leader = visibleInBucket[(k + 1) % visibleInBucket.length];
+        if (leader !== v) {
+          let gapAhead = v.dir === 1 ? leader.s - v.s : v.s - leader.s;
+          if (gapAhead < 0) gapAhead += track.totalLength;
+          const minSafeGap = (v.lengthM + leader.lengthM) * 0.5 + 6.5;
+          if (gapAhead < minSafeGap) {
+            mustSlowOrStop = true;
+          } else if (gapAhead < minSafeGap + 14) {
+            capSpeed = Math.min(capSpeed, leader.currentSpeed * 0.92);
+          }
+        }
 
-      v.mesh.position.set(pos.x + right.x * v.laneOffset, 0.24, pos.z + right.z * v.laneOffset);
-      lookTarget.set(v.mesh.position.x + tan.x * v.dir, 0.24, v.mesh.position.z + tan.z * v.dir);
-      v.mesh.lookAt(lookTarget);
+        const rainSlow = 1 - rainFactor * 0.2;
+        const rushSlow = 1 - rushFactor * 0.22;
+        const targetSpeed = mustSlowOrStop ? 0 : capSpeed * rainSlow * rushSlow;
+        v.currentSpeed = THREE.MathUtils.damp(v.currentSpeed, targetSpeed, 4.2, dt);
 
-      if (v.sirenBar) {
-        const flash = Math.sin(simClock * 14 + i) > 0;
-        if (v.type === 'ambulance') v.sirenBar.color.setHex(flash ? 0xef4444 : 0xf8fafc);
-        else v.sirenBar.color.setHex(flash ? 0x3b82f6 : 0xef4444);
+        v.tailMat.color.setHex(
+          mustSlowOrStop || v.currentSpeed < targetSpeed - 1.5
+            ? 0xff1f1f
+            : nightFactor > 0.35
+              ? 0xdc2626
+              : 0x6b1414,
+        );
+
+        v.s += v.dir * v.currentSpeed * dt;
+        if (v.s > track.totalLength - 4) v.s = 6;
+        if (v.s < 4) v.s = track.totalLength - 6;
+
+        // Distance-based LOD culling: hide meshes far beyond active drawDistance while advancing logical position
+        const distFromPlayer = Math.abs(v.s - playerS);
+        v.mesh.visible = distFromPlayer <= activeCullRadius;
+        if (!v.mesh.visible) continue;
+
+        track.centerCurve.getPointAt(THREE.MathUtils.clamp(v.s / track.totalLength, 0.001, 0.999), pos);
+        track.centerCurve.getTangentAt(THREE.MathUtils.clamp(v.s / track.totalLength, 0.001, 0.999), tan).normalize();
+        tan.y = 0;
+        tan.normalize();
+        right.crossVectors(tan, up).normalize();
+
+        v.mesh.position.set(pos.x + right.x * v.laneOffset, 0.24, pos.z + right.z * v.laneOffset);
+        lookTarget.set(v.mesh.position.x + tan.x * v.dir, 0.24, v.mesh.position.z + tan.z * v.dir);
+        v.mesh.lookAt(lookTarget);
+
+        if (v.sirenBar) {
+          const flash = Math.sin(simClock * 14 + k) > 0;
+          if (v.type === 'ambulance') v.sirenBar.color.setHex(flash ? 0xef4444 : 0xf8fafc);
+          else v.sirenBar.color.setHex(flash ? 0x3b82f6 : 0xef4444);
+        }
       }
     }
   };
@@ -1000,9 +1368,11 @@ export function buildJakartaCity(
   return {
     group,
     updateTraffic,
+    setGraphicsQuality,
     setNightFactor,
     setWetness,
     dispose: () => {
+      signTextures.forEach((t) => t.dispose());
       group.traverse((o) => {
         if ((o as THREE.Mesh).isMesh) {
           const m = o as THREE.Mesh;

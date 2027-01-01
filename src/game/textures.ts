@@ -483,64 +483,21 @@ function makeJabodebekLiveryTexture() {
   ctx.fillStyle = '#e2e8f0';
   ctx.fillText('PT INKA · KAI', 1420, 480);
 
-  // 3 flush brushed-metal double sliding plug doors matching Photo 1
+  // 3 flush brushed-metal double sliding plug doorway cutouts matching 3D animated doors!
   const doorPositions = [322, 950, 1578];
   doorPositions.forEach((dx) => {
-    // Black outer rubber gasket
+    // Dark rubber outer gasket frame around genuine open doorway
     ctx.fillStyle = '#141821';
     ctx.fillRect(dx - 8, 78, 158, 362);
-    // Silver brushed door leaves
-    ctx.fillStyle = '#dfe5ec';
-    ctx.fillRect(dx, 86, 142, 346);
-    // Center gasket seam
-    ctx.fillStyle = '#0f141c';
-    ctx.fillRect(dx + 68, 86, 6, 346);
-    // Red lower waist stripe continues across doors
-    ctx.fillStyle = '#d3202a';
-    ctx.fillRect(dx, 308, 142, 112);
-    // Thin white lower stripe
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(dx, 420, 142, 12);
-    // Dual tall vertical door glass panels
-    [dx + 12, dx + 82].forEach((wx) => {
-      const g = ctx.createLinearGradient(wx, 118, wx + 48, 282);
-      g.addColorStop(0, '#364d63');
-      g.addColorStop(0.5, '#111827');
-      g.addColorStop(1, '#1e293b');
-      ctx.fillStyle = g;
-      ctx.fillRect(wx, 118, 48, 164);
-    });
-    // Blue wheelchair accessibility decal near lower corner of door
-    ctx.fillStyle = '#0284c7';
-    ctx.fillRect(dx + 16, 326, 26, 26);
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(dx + 29, 339, 7, 0, Math.PI * 2);
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
+    ctx.clearRect(dx + 2, 86, 138, 346);
   });
 
-  // Wide tinted passenger side windows
+  // Wide panoramic transparent passenger side windows with crisp dark mullions
   [90, 525, 725, 1150, 1350, 1775].forEach((wx) => {
-    const wg = ctx.createLinearGradient(wx, 136, wx, 286);
-    wg.addColorStop(0, '#334f6e');
-    wg.addColorStop(0.5, '#0f172a');
-    wg.addColorStop(1, '#1a2636');
-    ctx.fillStyle = wg;
-    ctx.fillRect(wx, 136, 155, 148);
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(wx, 136, 155, 148);
-    // Diagonal reflection highlight
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
-    ctx.beginPath();
-    ctx.moveTo(wx + 20, 136);
-    ctx.lineTo(wx + 55, 136);
-    ctx.lineTo(wx + 15, 284);
-    ctx.lineTo(wx, 284);
-    ctx.closePath();
-    ctx.fill();
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(wx, 134, 156, 150);
+    ctx.clearRect(wx + 4, 138, 148, 142);
   });
 
   return finalizeColorTex(c, 1, 1);
@@ -615,38 +572,20 @@ function makeJakartaLiveryTexture() {
   ctx.fillStyle = '#f8fafc';
   ctx.fillText('HYUNDAI ROTEM', 92, 480);
 
-  // 3 flush sliding doors with warm red framing & bronze lower skirt (matching Photo 2!)
+  // 3 open doorway frames with warm red trim matching Hyundai Rotem 3D sliding doors
   [335, 954, 1572].forEach((dx) => {
-    ctx.fillStyle = '#e5dbd0';
-    ctx.fillRect(dx, 92, 144, 342);
-    // Red outer accent vertical framing
     ctx.fillStyle = '#c81e2b';
     ctx.fillRect(dx - 8, 92, 10, 342);
     ctx.fillRect(dx + 142, 92, 10, 342);
-    // Dark rubber gasket center seam
-    ctx.fillStyle = '#141923';
-    ctx.fillRect(dx + 69, 92, 6, 342);
-    // Warm grey-bronze recessed doors glass
-    [dx + 14, dx + 82].forEach((wx) => {
-      const g = ctx.createLinearGradient(wx, 128, wx, 294);
-      g.addColorStop(0, '#3a4a5e');
-      g.addColorStop(1, '#111827');
-      ctx.fillStyle = g;
-      ctx.fillRect(wx, 128, 48, 166);
-    });
+    ctx.clearRect(dx + 2, 94, 140, 338);
   });
 
-  // Wide tinted passenger side windows with thin metallic mullions
+  // Wide panoramic transparent side windows with metallic mullions
   [105, 535, 735, 1152, 1352, 1765].forEach((wx) => {
-    const wg = ctx.createLinearGradient(wx, 142, wx, 286);
-    wg.addColorStop(0, '#3b5169');
-    wg.addColorStop(0.5, '#111827');
-    wg.addColorStop(1, '#1f2937');
-    ctx.fillStyle = wg;
-    ctx.fillRect(wx, 142, 152, 144);
     ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(wx, 142, 152, 144);
+    ctx.lineWidth = 5;
+    ctx.strokeRect(wx, 140, 154, 148);
+    ctx.clearRect(wx + 4, 144, 146, 140);
   });
 
   return finalizeColorTex(c, 1, 1);

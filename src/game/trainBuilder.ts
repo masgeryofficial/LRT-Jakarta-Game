@@ -36,6 +36,9 @@ export interface BuiltTrain {
   cabScreenCanvas: HTMLCanvasElement;
   cabScreenCtx: CanvasRenderingContext2D;
   cabScreenTex: THREE.CanvasTexture;
+  pidsCanvas: HTMLCanvasElement;
+  pidsCtx: CanvasRenderingContext2D;
+  pidsTex: THREE.CanvasTexture;
   destBoardMat: THREE.MeshBasicMaterial;
   interactiveMeshes: THREE.Object3D[];
   updateCabScreen: (
@@ -46,6 +49,14 @@ export interface BuiltTrain {
     ato: boolean,
     eBrake: boolean,
     nextStation: string,
+  ) => void;
+  updatePids: (
+    routeName: string,
+    currentStation: string,
+    nextStation: string,
+    destination: string,
+    speedKmh: number,
+    doorsOpen: boolean,
   ) => void;
   setDestination: (dest: string) => void;
   dispose: () => void;
@@ -71,6 +82,32 @@ export function getTrainsetDoorWorldOffsetsZ(trainId: TrainId): number[] {
     localDoors.forEach((dz) => offsets.push(carCenterZ + dz));
   }
   return offsets.sort((a, b) => a - b);
+}
+
+/**
+ * Guaranteed clear Z intervals [minZ, maxZ] for passenger benches inside each car,
+ * mathematically disjoint from all doorway zones so seats never obstruct doors.
+ */
+export function getCarBenchZones(carLength: number, isFront: boolean, isRear: boolean): Array<[number, number]> {
+  const doorClearHalf = 0.86;
+  const doorZs = getCarDoorLocalZ(isFront);
+  const startZ = isRear ? -carLength / 2 + 1.65 : -carLength / 2 + 0.45;
+  const endZ = isFront ? carLength / 2 - 1.65 : carLength / 2 - 0.45;
+
+  const zones: Array<[number, number]> = [];
+  let cursor = startZ;
+  const sortedDoors = [...doorZs].sort((a, b) => a - b);
+  for (const dz of sortedDoors) {
+    const segEnd = Math.min(endZ, dz - doorClearHalf);
+    if (segEnd - cursor >= 1.35) {
+      zones.push([cursor, segEnd]);
+    }
+    cursor = Math.max(cursor, dz + doorClearHalf);
+  }
+  if (endZ - cursor >= 1.35) {
+    zones.push([cursor, endZ]);
+  }
+  return zones;
 }
 
 /** Build a smooth rounded-arch extruded 2D mask shape (used for both PT INKA & Hyundai Rotem front masks!) */
@@ -317,78 +354,128 @@ function createDriverHand(skinMat: THREE.Material, sleeveMat: THREE.Material): T
 
 function buildInterior(
   carGroup: THREE.Group,
-  length: number,
+  fullLength: number,
+  sideLen: number,
+  sideOffsetZ: number,
   width: number,
   isJabodebek: boolean,
   interiorLightsMat: THREE.MeshStandardMaterial,
   seatMat: THREE.Material,
   accentMat: THREE.Material,
   poleMat: THREE.Material,
-  isLeadCar: boolean,
+  pidsMat: THREE.Material,
+  isFront: boolean,
+  isRear: boolean,
 ): void {
   const floor = new THREE.Mesh(
-    new THREE.BoxGeometry(width - 0.16, 0.12, length - 0.3),
+    new THREE.BoxGeometry(width - 0.16, 0.12, sideLen - 0.2),
     new THREE.MeshStandardMaterial({
       color: isJabodebek ? 0x3b4553 : 0x566170,
       roughness: 0.84,
       metalness: 0.05,
     }),
   );
-  floor.position.set(0, 1.0, 0);
+  floor.position.set(0, 1.0, sideOffsetZ);
   carGroup.add(floor);
 
-  const seatStartZ = isLeadCar ? -length * 0.22 : 0;
-  const seatLen = isLeadCar ? length * 0.58 : length * 0.76;
+  // Subtle pale lower interior wainscot & upper ceiling cove inside walls (below/above transparent windows)
+  const wainscotMat = new THREE.MeshStandardMaterial({
+    color: isJabodebek ? 0xd9dee6 : 0xe8e5df,
+    roughness: 0.72,
+    metalness: 0.05,
+  });
+  const ceilingMat = new THREE.MeshStandardMaterial({
+    color: 0xf1f5f9,
+    roughness: 0.65,
+  });
+  const ceilingPanel = new THREE.Mesh(new THREE.BoxGeometry(width - 0.28, 0.06, sideLen - 0.2), ceilingMat);
+  ceilingPanel.position.set(0, 3.24, sideOffsetZ);
+  carGroup.add(ceilingPanel);
 
-  [-1, 1].forEach((side) => {
-    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, seatLen), seatMat);
-    bench.position.set(side * (width / 2 - 0.35), 1.35, seatStartZ);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.48, seatLen), isJabodebek ? seatMat : accentMat);
-    back.position.set(side * (width / 2 - 0.16), 1.7, seatStartZ);
-    carGroup.add(bench, back);
-
-    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, seatLen + 1.4, 8), poleMat);
-    rail.rotation.x = Math.PI / 2;
-    rail.position.set(side * 0.62, 2.75, seatStartZ);
-    carGroup.add(rail);
-
-    const straps = Math.max(4, Math.floor(seatLen / 1.45));
-    const strapMat = new THREE.MeshStandardMaterial({ color: isJabodebek ? 0xd3202a : 0xdc2626, roughness: 0.42 });
-    for (let i = 0; i < straps; i++) {
-      const hz = seatStartZ - seatLen / 2 + 0.55 + i * ((seatLen - 1.1) / Math.max(1, straps - 1));
-      const tether = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.14, 0.02), strapMat);
-      tether.position.set(side * 0.62, 2.67, hz);
-      const loop = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.013, 6, 12), strapMat);
-      loop.position.set(side * 0.62, 2.55, hz);
-      loop.rotation.y = Math.PI / 2;
-      carGroup.add(tether, loop);
-    }
-
-    [-seatLen * 0.28, 0, seatLen * 0.28].forEach((pz) => {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.18, 8), poleMat);
-      pole.position.set(side * 0.44, 2.08, pz + seatStartZ);
-      carGroup.add(pole);
+  // Doorway yellow safety floor markers & glass-edge windscreens
+  const doorZList = getCarDoorLocalZ(isFront);
+  const safetyFloorMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.62 });
+  const dividerGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xdbeafe,
+    transparent: true,
+    opacity: 0.28,
+    roughness: 0.08,
+    depthWrite: false,
+  });
+  doorZList.forEach((dz) => {
+    [-1, 1].forEach((side) => {
+      const threshold = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.015, 1.18), safetyFloorMat);
+      threshold.position.set(side * (width / 2 - 0.22), 1.068, dz);
+      carGroup.add(threshold);
     });
   });
 
-  [-0.56, 0.56].forEach((lx) => {
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, length - 1.1), interiorLightsMat);
-    strip.position.set(lx, 3.16, 0);
+  // Segmented longitudinal benches strictly between doorway zones (zero door blocking!)
+  const benchZones = getCarBenchZones(fullLength, isFront, isRear);
+  const strapMat = new THREE.MeshStandardMaterial({ color: isJabodebek ? 0xd3202a : 0xdc2626, roughness: 0.42 });
+
+  [-1, 1].forEach((side) => {
+    benchZones.forEach(([zMin, zMax]) => {
+      const segLen = zMax - zMin;
+      const segMid = (zMin + zMax) * 0.5;
+
+      // Seat cushion + backrest
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, segLen), seatMat);
+      bench.position.set(side * (width / 2 - 0.35), 1.35, segMid);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.48, segLen), isJabodebek ? seatMat : accentMat);
+      back.position.set(side * (width / 2 - 0.16), 1.7, segMid);
+
+      // Lower wainscot behind bench backrest
+      const wallLow = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.92, segLen), wainscotMat);
+      wallLow.position.set(side * (width / 2 - 0.125), 1.50, segMid);
+      carGroup.add(bench, back, wallLow);
+
+      // Tempered acrylic windscreens & vertical stainless grab poles flanking the ends of each bench
+      [zMin + 0.04, zMax - 0.04].forEach((endZ) => {
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.95, 0.025), dividerGlassMat);
+        panel.position.set(side * (width / 2 - 0.34), 1.78, endZ);
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 2.16, 8), poleMat);
+        pole.position.set(side * 0.56, 2.14, endZ);
+        carGroup.add(panel, pole);
+      });
+
+      // Overhead grab rail & hanging commuter straps above each bench zone
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, segLen + 0.25, 8), poleMat);
+      rail.rotation.x = Math.PI / 2;
+      rail.position.set(side * 0.62, 2.75, segMid);
+      carGroup.add(rail);
+
+      const strapCount = Math.max(2, Math.floor(segLen / 0.85));
+      for (let i = 0; i < strapCount; i++) {
+        const hz = zMin + 0.35 + i * ((segLen - 0.7) / Math.max(1, strapCount - 1));
+        const tether = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.14, 0.02), strapMat);
+        tether.position.set(side * 0.62, 2.67, hz);
+        const loop = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.013, 6, 12), strapMat);
+        loop.position.set(side * 0.62, 2.55, hz);
+        loop.rotation.y = Math.PI / 2;
+        carGroup.add(tether, loop);
+      }
+    });
+
+    // Center-aisle ceiling light cove
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, sideLen - 0.9), interiorLightsMat);
+    strip.position.set(side * 0.56, 3.19, sideOffsetZ);
     carGroup.add(strip);
   });
 
-  // Dynamic route map LED passenger panel
-  const pids = new THREE.Mesh(
-    new THREE.BoxGeometry(1.05, 0.18, 0.06),
-    new THREE.MeshBasicMaterial({ color: 0x0b1120 }),
+  // Twin-sided Digital PIDS Route Display Board suspended from center ceiling (visible forward & backward!)
+  const pidsZ = isFront ? -1.1 : isRear ? 1.1 : 0.0;
+  const pidsHousing = new THREE.Mesh(
+    new THREE.BoxGeometry(1.16, 0.24, 0.08),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.3 }),
   );
-  pids.position.set(0, 2.98, isLeadCar ? 0.6 : -length * 0.32);
-  const pidsStrip = new THREE.Mesh(
-    new THREE.BoxGeometry(0.92, 0.055, 0.07),
-    new THREE.MeshBasicMaterial({ color: 0xfbbf24 }),
-  );
-  pidsStrip.position.set(0, 2.98, isLeadCar ? 0.6 : -length * 0.32);
-  carGroup.add(pids, pidsStrip);
+  pidsHousing.position.set(0, 2.98, pidsZ);
+  const pidsFaceF = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.2), pidsMat);
+  pidsFaceF.position.set(0, 2.98, pidsZ + 0.042);
+  const pidsFaceB = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.2), pidsMat);
+  pidsFaceB.position.set(0, 2.98, pidsZ - 0.042);
+  pidsFaceB.rotation.y = Math.PI;
+  carGroup.add(pidsHousing, pidsFaceF, pidsFaceB);
 }
 
 export function buildTrain(
@@ -407,6 +494,8 @@ export function buildTrain(
     roughness: isJabodebek ? 0.25 : 0.22,
     clearcoat: 0.92,
     clearcoatRoughness: 0.12,
+    alphaTest: 0.45,
+    side: THREE.DoubleSide,
   });
 
   const noseWhiteMat = new THREE.MeshPhysicalMaterial({
@@ -458,7 +547,7 @@ export function buildTrain(
   const discMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.85, roughness: 0.35 });
   const shoeMat = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.82, roughness: 0.28 });
   const skirtMat = new THREE.MeshStandardMaterial({ color: 0x181e28, metalness: 0.32, roughness: 0.62 });
-  const bellowsMat = new THREE.MeshStandardMaterial({ color: 0x16191f, metalness: 0.08, roughness: 0.88 });
+  const bellowsMat = new THREE.MeshStandardMaterial({ color: 0x16191f, metalness: 0.08, roughness: 0.88, side: THREE.DoubleSide });
   const poleMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.88, roughness: 0.18 });
   const seatMat = new THREE.MeshStandardMaterial({
     color: isJabodebek ? 0x9f1239 : 0xb91c1c,
@@ -467,11 +556,14 @@ export function buildTrain(
   });
 
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x162233,
+    color: 0xcbe3ff,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.2,
     roughness: 0.05,
-    metalness: 0.18,
+    metalness: 0.12,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.06,
+    side: THREE.DoubleSide,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -1,
@@ -532,6 +624,16 @@ export function buildTrain(
   const cabScreenTex = new THREE.CanvasTexture(cabScreenCanvas);
   cabScreenTex.colorSpace = THREE.SRGBColorSpace;
   cabScreenTex.needsUpdate = true;
+
+  // Dynamic Digital PIDS Canvas inside passenger carriages (1024x192)
+  const pidsCanvas = document.createElement('canvas');
+  pidsCanvas.width = 1024;
+  pidsCanvas.height = 192;
+  const pidsCtx = pidsCanvas.getContext('2d')!;
+  const pidsTex = new THREE.CanvasTexture(pidsCanvas);
+  pidsTex.colorSpace = THREE.SRGBColorSpace;
+  pidsTex.needsUpdate = true;
+  const pidsMat = new THREE.MeshBasicMaterial({ map: pidsTex });
 
   const cars: THREE.Group[] = [];
   const bogieWheels: THREE.Object3D[] = [];
@@ -626,13 +728,15 @@ export function buildTrain(
     rightWall.receiveShadow = true;
     car.add(leftWall, rightWall);
 
-    // Specular outer window glass ribbon for live PMREM sky/city reflections (offset prevents Z-fighting)
-    const sideGlassL = new THREE.Mesh(new THREE.PlaneGeometry(sideLen - 0.4, 0.84), glassMat);
+    // Specular transparent side window glass ribbon (lets interior riders see moving Jakarta scenery clearly!)
+    const sideGlassL = new THREE.Mesh(new THREE.PlaneGeometry(sideLen - 0.36, 0.86), glassMat);
     sideGlassL.rotation.y = -Math.PI / 2;
-    sideGlassL.position.set(-w / 2 - 0.025, bodyBottomY + 1.48, sideOffsetZ);
-    const sideGlassR = new THREE.Mesh(new THREE.PlaneGeometry(sideLen - 0.4, 0.84), glassMat);
+    sideGlassL.position.set(-w / 2 + 0.01, bodyBottomY + 1.48, sideOffsetZ);
+    sideGlassL.renderOrder = 4;
+    const sideGlassR = new THREE.Mesh(new THREE.PlaneGeometry(sideLen - 0.36, 0.86), glassMat);
     sideGlassR.rotation.y = Math.PI / 2;
-    sideGlassR.position.set(w / 2 + 0.025, bodyBottomY + 1.48, sideOffsetZ);
+    sideGlassR.position.set(w / 2 - 0.01, bodyBottomY + 1.48, sideOffsetZ);
+    sideGlassR.renderOrder = 4;
     car.add(sideGlassL, sideGlassR);
 
     // Double-crown roof shell
@@ -674,7 +778,21 @@ export function buildTrain(
     }
 
     if (!isAiCompanion || isFront) {
-      buildInterior(car, sideLen, w, isJabodebek, interiorLights, seatMat, accentMat, poleMat, isFront || isRear);
+      buildInterior(
+        car,
+        l,
+        sideLen,
+        sideOffsetZ,
+        w,
+        isJabodebek,
+        interiorLights,
+        seatMat,
+        accentMat,
+        poleMat,
+        pidsMat,
+        isFront,
+        isRear,
+      );
     }
 
     // Animated sliding doors mathematically locked to station PSD offsets!
@@ -703,11 +821,22 @@ export function buildTrain(
       });
     });
 
-    // Inter-car pleated bellows gangway
+    // Open hollow walk-through pleated bellows gangway between carriages
     if (!isRear) {
-      const gangway = new THREE.Mesh(new THREE.BoxGeometry(w - 0.42, bodyH - 0.16, spec.gap + 0.16), bellowsMat);
-      gangway.position.set(0, bodyBottomY + bodyH / 2 - 0.04, -l / 2 - spec.gap / 2);
-      car.add(gangway);
+      const gangLen = spec.gap + 0.22;
+      const gangZ = -l / 2 - spec.gap / 2;
+      const gwFloor = new THREE.Mesh(
+        new THREE.BoxGeometry(w - 0.56, 0.08, gangLen),
+        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.78 }),
+      );
+      gwFloor.position.set(0, 1.02, gangZ);
+      const gwRoof = new THREE.Mesh(new THREE.BoxGeometry(w - 0.48, 0.12, gangLen), bellowsMat);
+      gwRoof.position.set(0, bodyBottomY + bodyH - 0.12, gangZ);
+      const gwWallL = new THREE.Mesh(new THREE.BoxGeometry(0.1, bodyH - 0.24, gangLen), bellowsMat);
+      gwWallL.position.set(-(w / 2 - 0.28), bodyBottomY + bodyH / 2 - 0.04, gangZ);
+      const gwWallR = new THREE.Mesh(new THREE.BoxGeometry(0.1, bodyH - 0.24, gangLen), bellowsMat);
+      gwWallR.position.set(w / 2 - 0.28, bodyBottomY + bodyH / 2 - 0.04, gangZ);
+      car.add(gwFloor, gwRoof, gwWallL, gwWallR);
     }
 
     // ---------------------------------------------------------
@@ -1130,6 +1259,50 @@ export function buildTrain(
     cabScreenTex.needsUpdate = true;
   };
 
+  const updatePids = (
+    routeName: string,
+    currentStation: string,
+    nextStation: string,
+    destination: string,
+    speedKmh: number,
+    doorsOpen: boolean,
+  ) => {
+    const ctx = pidsCtx;
+    ctx.fillStyle = '#070b14';
+    ctx.fillRect(0, 0, 1024, 192);
+
+    ctx.fillStyle = spec.liveryAccent;
+    ctx.fillRect(0, 0, 1024, 46);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 24px "Plus Jakarta Sans", sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(routeName.toUpperCase(), 24, 24, 620);
+
+    ctx.font = 'bold 22px "JetBrains Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(`TUJUAN: ${destination.toUpperCase()}`, 1000, 24, 350);
+    ctx.textAlign = 'left';
+
+    ctx.fillStyle = doorsOpen ? '#22c55e' : '#38bdf8';
+    ctx.font = 'bold 22px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(doorsOpen ? 'PINTU TERBUKA · STASIUN SAAT INI' : 'STASIUN BERIKUTNYA / NEXT STATION', 26, 86);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 46px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(doorsOpen ? currentStation.toUpperCase() : nextStation.toUpperCase(), 26, 144, 720);
+
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(775, 68, 224, 98);
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = 'bold 42px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${Math.round(speedKmh)} KM/J`, 887, 118);
+    ctx.textAlign = 'left';
+    pidsTex.needsUpdate = true;
+  };
+
+  updatePids('LRT Simulator', initialDestination, initialDestination, initialDestination, 0, false);
+
   const setDestination = (dest: string) => {
     const newTex = createLedBoardTexture(dest, spec.liveryAccent);
     const old = destBoardMat.map;
@@ -1158,12 +1331,17 @@ export function buildTrain(
     cabScreenCanvas,
     cabScreenCtx,
     cabScreenTex,
+    pidsCanvas,
+    pidsCtx,
+    pidsTex,
     destBoardMat,
     interactiveMeshes,
     updateCabScreen,
+    updatePids,
     setDestination,
     dispose: () => {
       cabScreenTex.dispose();
+      pidsTex.dispose();
       destBoardMat.map?.dispose();
       kaiLogoTex?.dispose();
       hyundaiLogoTex?.dispose();

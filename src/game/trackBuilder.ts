@@ -148,8 +148,8 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
   const centerCurve = new THREE.CatmullRomCurve3(controlPoints, false, 'centripetal', 0.5);
   const totalLength = centerCurve.getLength();
 
-  // Compute exact arc-length positions for each station with high precision
-  const samples = 3600;
+  // Compute exact arc-length positions for each station with high precision across extended corridors
+  const samples = 7200;
   const sampledPts = centerCurve.getSpacedPoints(samples);
   const stationDistances: number[] = route.stations.map((st) => {
     const target = new THREE.Vector3(st.x, st.y, st.z);
