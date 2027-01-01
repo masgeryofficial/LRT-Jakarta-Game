@@ -1,14 +1,34 @@
-import { Award, Play, RotateCcw, Home, X, CheckCircle2 } from 'lucide-react';
+import { useState } from 'react';
+import {
+  ArrowLeftRight,
+  Award,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Home,
+  Play,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import {
   AudioSettings,
   ControlSettings,
   GraphicsQuality,
   MissionResult,
   RouteDef,
+  RouteDirection,
   WEATHER_LABELS,
   WeatherType,
   formatClock,
 } from '../game/types';
+import {
+  APP_RELEASE_CHANNEL,
+  APP_VERSION,
+  CHANGELOG,
+  FACEBOOK_MAS_GERY_NAME,
+  FACEBOOK_MAS_GERY_URL,
+} from '../version';
 
 interface PauseModalProps {
   onResume: () => void;
@@ -82,11 +102,17 @@ interface SettingsModalProps {
   inGame?: boolean;
   weather?: WeatherType;
   timeHour?: number;
+  direction?: RouteDirection;
+  trackLine?: 'A' | 'B';
+  canReverseDirection?: boolean;
+  cameraOffsetActive?: boolean;
   onChangeGraphics: (q: GraphicsQuality) => void;
   onChangeAudio: (a: AudioSettings) => void;
   onChangeControls: (c: ControlSettings) => void;
   onChangeWeather?: (w: WeatherType) => void;
   onChangeTime?: (h: number) => void;
+  onReverseDirection?: () => void;
+  onResetCamera?: () => void;
   onClose: () => void;
 }
 
@@ -97,13 +123,23 @@ export function SettingsModal({
   inGame,
   weather,
   timeHour,
+  direction = 'forward',
+  trackLine = 'A',
+  canReverseDirection = true,
+  cameraOffsetActive = false,
   onChangeGraphics,
   onChangeAudio,
   onChangeControls,
   onChangeWeather,
   onChangeTime,
+  onReverseDirection,
+  onResetCamera,
   onClose,
 }: SettingsModalProps) {
+  const [changelogOpen, setChangelogOpen] = useState(false);
+  const cameraDragEnabled = controls.cameraDragEnabled ?? true;
+  const directionLabel = direction === 'forward' ? 'Maju (Koridor Utama)' : 'Mundur (Arah Balik)';
+
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-3 sm:p-4 pt-safe pb-safe">
       <div className="w-full max-w-lg bg-[#0d1320] border border-white/14 rounded-lg p-4 sm:p-6 space-y-4 sm:space-y-5 max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto scroll-touch">
@@ -268,16 +304,198 @@ export function SettingsModal({
             />
           </label>
           <label className="flex items-center justify-between gap-3 min-h-[40px] text-xs text-slate-300 cursor-pointer">
-            <span>Balik arah seret kamera</span>
+            <span>Aktifkan seret kamera (sentuh / mouse)</span>
             <input
               type="checkbox"
-              checked={controls.invertCameraDrag}
+              checked={cameraDragEnabled}
               onChange={(e) =>
-                onChangeControls({ ...controls, invertCameraDrag: e.target.checked })
+                onChangeControls({ ...controls, cameraDragEnabled: e.target.checked })
               }
               className="w-5 h-5 accent-red-600 shrink-0"
             />
           </label>
+          <div className="space-y-1">
+            <div className="flex justify-between gap-2 text-[11px] text-slate-300">
+              <span>Sensitivitas seret kamera</span>
+              <span className="font-mono tabular-nums text-amber-300 shrink-0">
+                {controls.sensitivity.toFixed(1)}x
+              </span>
+            </div>
+            <div className="py-1 flex items-center">
+              <input
+                type="range"
+                min={0.4}
+                max={2.0}
+                step={0.1}
+                disabled={!cameraDragEnabled}
+                value={controls.sensitivity}
+                onChange={(e) =>
+                  onChangeControls({ ...controls, sensitivity: Number(e.target.value) })
+                }
+                aria-label="Sensitivitas seret kamera"
+                className="sim-slider w-full disabled:opacity-45"
+              />
+            </div>
+          </div>
+          <label className="flex items-center justify-between gap-3 min-h-[40px] text-xs text-slate-300 cursor-pointer">
+            <span>Balik arah seret kamera</span>
+            <input
+              type="checkbox"
+              checked={controls.invertCameraDrag}
+              disabled={!cameraDragEnabled}
+              onChange={(e) =>
+                onChangeControls({ ...controls, invertCameraDrag: e.target.checked })
+              }
+              className="w-5 h-5 accent-red-600 shrink-0 disabled:opacity-45"
+            />
+          </label>
+          {onResetCamera && (
+            <button
+              type="button"
+              onClick={onResetCamera}
+              disabled={!inGame}
+              className={`w-full min-h-[42px] px-3 py-2 text-xs font-semibold rounded border flex items-center justify-center gap-2 transition-colors ${
+                !inGame
+                  ? 'bg-white/4 text-slate-500 border-white/8 cursor-not-allowed'
+                  : cameraOffsetActive
+                    ? 'bg-sky-700/80 hover:bg-sky-600 text-white border-sky-400 cursor-pointer'
+                    : 'bg-white/8 hover:bg-white/14 text-slate-200 border-white/12 cursor-pointer'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {inGame
+                  ? cameraOffsetActive
+                    ? 'Reset Posisi Kamera (Telah Digeser)'
+                    : 'Reset Posisi Kamera'
+                  : 'Reset Kamera (Aktif Saat Bermain)'}
+              </span>
+            </button>
+          )}
+        </div>
+
+        {/* A. Balik Arah (Tanpa Pindah Jalur) */}
+        <div className="space-y-2.5 pt-2 border-t border-white/10">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-300">Balik Arah Perjalanan</span>
+            <span className="text-[11px] font-mono text-amber-300 tabular-nums shrink-0">
+              Jalur {trackLine} · {direction === 'forward' ? 'Maju' : 'Mundur'}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-400 leading-snug">
+            Membalik arah hadap kereta, papan tujuan LED, sisi pintu peron, dan kamera tetap di{' '}
+            <strong className="text-slate-200">Jalur {trackLine}</strong> tanpa pindah jalur.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              onReverseDirection?.();
+            }}
+            disabled={Boolean(inGame && !canReverseDirection)}
+            className={`w-full min-h-[44px] px-3 py-2 text-xs font-bold rounded border flex items-center justify-center gap-2 transition-colors ${
+              inGame && !canReverseDirection
+                ? 'bg-white/4 text-slate-500 border-white/8 cursor-not-allowed'
+                : 'bg-red-600/85 hover:bg-red-500 active:bg-red-700 text-white border-red-400 cursor-pointer'
+            }`}
+          >
+            <ArrowLeftRight className="w-4 h-4 shrink-0" />
+            <span>
+              {inGame && !canReverseDirection
+                ? 'Hentikan Kereta & Tutup Pintu untuk Balik Arah'
+                : `Balik Arah (${directionLabel})`}
+            </span>
+          </button>
+        </div>
+
+        {/* C. Facebook Mas Gery */}
+        <div className="space-y-2 pt-2 border-t border-white/10">
+          <div className="text-xs font-bold text-slate-300">Komunitas &amp; Pengembang</div>
+          <a
+            href={FACEBOOK_MAS_GERY_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full min-h-[46px] px-3.5 py-2.5 rounded-md border border-[#1877F2]/45 bg-[#1877F2]/14 hover:bg-[#1877F2]/24 active:bg-[#1877F2]/30 flex items-center justify-between gap-3 transition-colors"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-8 h-8 rounded-full bg-[#1877F2] flex items-center justify-center shrink-0">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  className="w-4 h-4 text-white"
+                  aria-hidden="true"
+                >
+                  <path d="M13.5 21v-8h2.7l.4-3h-3.1V8.1c0-.87.24-1.46 1.5-1.46h1.6V3.95A21.4 21.4 0 0 0 14.27 3.8c-2.3 0-3.88 1.4-3.88 3.98V10H7.7v3h2.69v8h3.11Z" />
+                </svg>
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white truncate">
+                  {FACEBOOK_MAS_GERY_NAME}
+                </div>
+                <div className="text-[10px] text-sky-200/80 truncate">
+                  facebook.com/masgeryofficial
+                </div>
+              </div>
+            </div>
+            <ExternalLink className="w-4 h-4 text-sky-200 shrink-0" />
+          </a>
+        </div>
+
+        {/* D. Versi Aplikasi & Riwayat Pembaruan (Changelog) */}
+        <div className="space-y-2.5 pt-2 border-t border-white/10">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-slate-300">Versi Aplikasi</div>
+              <div className="text-[10px] text-slate-400">
+                Skema Semantic Versioning (MAJOR.MINOR.PATCH)
+              </div>
+            </div>
+            <div className="text-right shrink-0">
+              <div className="font-mono text-sm font-bold text-emerald-400 tabular-nums">
+                v{APP_VERSION}
+              </div>
+              <div className="text-[10px] text-slate-400">{APP_RELEASE_CHANNEL}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setChangelogOpen((prev) => !prev)}
+            aria-expanded={changelogOpen}
+            className="w-full min-h-[40px] px-3 py-2 text-[11px] font-semibold text-slate-200 bg-white/6 hover:bg-white/12 border border-white/10 rounded flex items-center justify-between gap-2 cursor-pointer"
+          >
+            <span>Riwayat Pembaruan (Changelog)</span>
+            {changelogOpen ? (
+              <ChevronUp className="w-4 h-4 shrink-0 text-slate-400" />
+            ) : (
+              <ChevronDown className="w-4 h-4 shrink-0 text-slate-400" />
+            )}
+          </button>
+          {changelogOpen && (
+            <div className="space-y-2.5 bg-[#090d16] border border-white/10 rounded-md p-3 max-h-56 overflow-y-auto scroll-touch">
+              {CHANGELOG.map((entry) => (
+                <div
+                  key={entry.version}
+                  className="space-y-1 pb-2.5 last:pb-0 border-b last:border-b-0 border-white/8"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-mono font-bold text-amber-300 tabular-nums">
+                      v{entry.version} · {entry.type}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500 shrink-0">
+                      {entry.date}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-semibold text-white leading-snug">
+                    {entry.title}
+                  </div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-[10px] text-slate-300 leading-relaxed">
+                    {entry.changes.map((item, i) => (
+                      <li key={i}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <button

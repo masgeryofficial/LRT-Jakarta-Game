@@ -15,6 +15,7 @@ import {
   SlidersHorizontal,
   X,
   EyeOff,
+  RotateCcw,
 } from 'lucide-react';
 import {
   CAMERA_LABELS,
@@ -38,6 +39,8 @@ interface GameHudProps {
   onAnnouncement: () => void;
   onToggleAto: () => void;
   onSelectCamera: (mode: CameraMode) => void;
+  onResetCamera: () => void;
+  onReverseDirection: () => void;
   onSwitchTrack: () => void;
   onOpenPause: () => void;
   onOpenMap: () => void;
@@ -71,6 +74,8 @@ export function GameHud({
   onAnnouncement,
   onToggleAto,
   onSelectCamera,
+  onResetCamera,
+  onReverseDirection,
   onSwitchTrack,
   onOpenPause,
   onOpenMap,
@@ -124,7 +129,7 @@ export function GameHud({
         {/* Minimal Top Status Bar */}
         <div className="flex items-start justify-between gap-2 px-2.5 sm:px-4 pt-safe landscape-short-compact">
           {/* Top-Left: Next Station & Route Context */}
-          <div className="pointer-events-auto min-w-0 max-w-[calc(100%-104px)] sm:max-w-none bg-[#0b0f18]/88 border border-white/12 rounded-md px-2.5 sm:px-3.5 py-1.5 sm:py-2 flex items-center gap-3 sm:gap-4 text-xs">
+          <div className="pointer-events-auto min-w-0 max-w-[calc(100%-132px)] min-[380px]:max-w-[calc(100%-152px)] sm:max-w-none bg-[#0b0f18]/88 border border-white/12 rounded-md px-2.5 sm:px-3.5 py-1.5 sm:py-2 flex items-center gap-3 sm:gap-4 text-xs">
             <div className="min-w-0">
               <div className="text-[10px] text-slate-400 font-medium truncate">
                 {telemetry.atStationIndex >= 0 ? 'Stasiun' : 'Berikutnya'}
@@ -204,8 +209,8 @@ export function GameHud({
             )}
           </div>
 
-          {/* Top-Right: Clock, Weather, Map & Pause */}
-          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+          {/* Top-Right: Clock, Weather, Reset Kamera, Map & Pause */}
+          <div className="pointer-events-auto flex items-center gap-1 min-[380px]:gap-1.5 shrink-0">
             <div className="hidden sm:flex items-center gap-2 bg-[#0b0f18]/88 border border-white/12 rounded-md px-3 py-2 text-xs tabular-nums min-h-[40px]">
               <span className="font-mono font-bold text-white">{telemetry.formattedTime}</span>
               <span className="text-slate-500">·</span>
@@ -216,10 +221,22 @@ export function GameHud({
               </span>
             </div>
             <button
+              onClick={onResetCamera}
+              title="Reset Kamera (R)"
+              aria-label="Reset posisi kamera"
+              className={`border rounded-md cursor-pointer min-w-[38px] min-h-[40px] min-[380px]:min-w-[44px] min-[380px]:min-h-[44px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center transition-colors ${
+                telemetry.cameraOffsetActive
+                  ? 'bg-sky-700/85 hover:bg-sky-600 border-sky-400 text-white'
+                  : 'bg-[#0b0f18]/88 hover:bg-white/12 active:bg-white/20 border-white/12 text-slate-200'
+              }`}
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+            <button
               onClick={onOpenMap}
               title="Peta Jalur"
               aria-label="Peta Jalur"
-              className="bg-[#0b0f18]/88 hover:bg-white/12 active:bg-white/20 border border-white/12 rounded-md text-slate-200 cursor-pointer min-w-[44px] min-h-[44px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center"
+              className="bg-[#0b0f18]/88 hover:bg-white/12 active:bg-white/20 border border-white/12 rounded-md text-slate-200 cursor-pointer min-w-[38px] min-h-[40px] min-[380px]:min-w-[44px] min-[380px]:min-h-[44px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center"
             >
               <MapIcon className="w-4 h-4" />
             </button>
@@ -227,7 +244,7 @@ export function GameHud({
               onClick={onOpenPause}
               title="Jeda"
               aria-label="Jeda permainan"
-              className="bg-[#0b0f18]/88 hover:bg-white/12 active:bg-white/20 border border-white/12 rounded-md text-slate-200 cursor-pointer min-w-[44px] min-h-[44px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center"
+              className="bg-[#0b0f18]/88 hover:bg-white/12 active:bg-white/20 border border-white/12 rounded-md text-slate-200 cursor-pointer min-w-[38px] min-h-[40px] min-[380px]:min-w-[44px] min-[380px]:min-h-[44px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center"
             >
               <Pause className="w-4 h-4" />
             </button>
@@ -396,18 +413,36 @@ export function GameHud({
                     </button>
                   </div>
 
-                  {telemetry.canSwitchTrack && (
+                  <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-1.5">
                     <button
                       onClick={() => {
-                        onSwitchTrack();
-                        setDrawerOpen(false);
+                        onReverseDirection();
+                        if (telemetry.canReverseDirection) setDrawerOpen(false);
                       }}
-                      className="w-full min-h-[42px] flex items-center justify-center gap-1.5 px-3 text-xs font-bold rounded border bg-red-600/90 text-white border-red-400 cursor-pointer"
+                      disabled={!telemetry.canReverseDirection}
+                      className={`min-h-[42px] flex items-center justify-center gap-1.5 px-3 text-xs font-bold rounded border ${
+                        telemetry.canReverseDirection
+                          ? 'bg-white/8 active:bg-white/18 text-slate-100 border-white/16 cursor-pointer'
+                          : 'bg-white/4 text-slate-500 border-white/8 cursor-not-allowed'
+                      }`}
                     >
                       <ArrowLeftRight className="w-4 h-4 shrink-0" />
-                      <span>Balik Jalur &amp; Arah</span>
+                      <span>Balik Arah ({telemetry.direction === 'forward' ? 'Maju' : 'Mundur'})</span>
                     </button>
-                  )}
+
+                    {telemetry.canSwitchTrack && (
+                      <button
+                        onClick={() => {
+                          onSwitchTrack();
+                          setDrawerOpen(false);
+                        }}
+                        className="min-h-[42px] flex items-center justify-center gap-1.5 px-3 text-xs font-bold rounded border bg-red-600/90 text-white border-red-400 cursor-pointer"
+                      >
+                        <ArrowLeftRight className="w-4 h-4 shrink-0" />
+                        <span>Balik Jalur &amp; Arah</span>
+                      </button>
+                    )}
+                  </div>
 
                   {/* Camera Selector + Compact Trip Stats */}
                   <div className="flex flex-col min-[400px]:flex-row items-stretch min-[400px]:items-center gap-2 pt-1 border-t border-white/10">
@@ -689,6 +724,20 @@ export function GameHud({
                     >
                       <Megaphone className="w-3.5 h-3.5" />
                       <span>Pengumuman</span>
+                    </button>
+
+                    <button
+                      onClick={onReverseDirection}
+                      disabled={!telemetry.canReverseDirection}
+                      title="Balik Arah di jalur yang sama (V)"
+                      className={`flex items-center gap-1 px-2.5 h-8 text-[11px] font-semibold rounded border whitespace-nowrap ${
+                        telemetry.canReverseDirection
+                          ? 'bg-white/6 hover:bg-white/14 text-slate-200 border-white/12 cursor-pointer'
+                          : 'bg-white/4 text-slate-500 border-white/8 cursor-not-allowed'
+                      }`}
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5" />
+                      <span>Balik Arah</span>
                     </button>
 
                     {telemetry.canSwitchTrack && (

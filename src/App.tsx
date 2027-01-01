@@ -119,6 +119,7 @@ export default function App() {
       initialSave.controls.invertCameraDrag,
       initialSave.controls.sensitivity,
       initialSave.controls.autoAnnouncement,
+      initialSave.controls.cameraDragEnabled ?? true,
     );
 
     engineRef.current = engine;
@@ -206,12 +207,32 @@ export default function App() {
   };
 
   const handleControlsChange = (c: ControlSettings) => {
-    engineRef.current?.setControlPrefs(c.invertCameraDrag, c.sensitivity, c.autoAnnouncement);
+    engineRef.current?.setControlPrefs(
+      c.invertCameraDrag,
+      c.sensitivity,
+      c.autoAnnouncement,
+      c.cameraDragEnabled ?? true,
+    );
     setProgress((prev) => {
       const next = { ...prev, controls: c };
       saveProgress(next);
       return next;
     });
+  };
+
+  const handleReverseDirection = () => {
+    if (screen === 'menu') {
+      setConfig((prev) => ({
+        ...prev,
+        direction: prev.direction === 'forward' ? 'reverse' : 'forward',
+      }));
+      return;
+    }
+    engineRef.current?.reverseDirection();
+  };
+
+  const handleResetCamera = () => {
+    engineRef.current?.resetCamera();
   };
 
   const handleWeatherChange = (w: WeatherType) => {
@@ -278,6 +299,8 @@ export default function App() {
           onAnnouncement={() => engineRef.current?.triggerAnnouncement()}
           onToggleAto={() => engineRef.current?.toggleDrivingMode()}
           onSelectCamera={(m) => engineRef.current?.setCameraMode(m)}
+          onResetCamera={handleResetCamera}
+          onReverseDirection={handleReverseDirection}
           onSwitchTrack={() => engineRef.current?.switchTrackAndReverse()}
           onOpenPause={() => handlePauseToggle(true)}
           onOpenMap={() => setMapOpen(true)}
@@ -303,11 +326,17 @@ export default function App() {
           inGame={screen !== 'menu'}
           weather={telemetry?.weather ?? config.weather}
           timeHour={telemetry?.timeHour ?? config.timeHour}
+          direction={telemetry?.direction ?? config.direction}
+          trackLine={telemetry?.trackLine ?? config.trackLine}
+          canReverseDirection={screen === 'menu' ? true : Boolean(telemetry?.canReverseDirection)}
+          cameraOffsetActive={Boolean(telemetry?.cameraOffsetActive)}
           onChangeGraphics={handleGraphicsChange}
           onChangeAudio={handleAudioChange}
           onChangeControls={handleControlsChange}
           onChangeWeather={handleWeatherChange}
           onChangeTime={handleTimeChange}
+          onReverseDirection={handleReverseDirection}
+          onResetCamera={handleResetCamera}
           onClose={() => setSettingsOpen(false)}
         />
       )}

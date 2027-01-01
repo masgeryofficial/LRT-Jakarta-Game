@@ -148,6 +148,7 @@ export interface AudioSettings {
 
 export interface ControlSettings {
   touchControls: 'auto' | 'always' | 'hidden';
+  cameraDragEnabled: boolean;
   invertCameraDrag: boolean;
   sensitivity: number;
   autoAnnouncement: boolean;
@@ -210,6 +211,7 @@ export interface TelemetrySnapshot {
   direction: RouteDirection;
   trackLine: 'A' | 'B';
   canSwitchTrack: boolean;
+  canReverseDirection: boolean;
   timeHour: number;
   formattedTime: string;
   weather: WeatherType;
@@ -221,6 +223,7 @@ export interface TelemetrySnapshot {
   comfortRating: number;
   punctualitySeconds: number; // + late, - early
   cameraMode: CameraMode;
+  cameraOffsetActive: boolean;
   gradientPercent: number;
   curveRadiusHint: string;
   activeAlert: string | null;

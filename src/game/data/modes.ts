@@ -102,6 +102,7 @@ export const DEFAULT_SAVE: SaveProgress = {
   },
   controls: {
     touchControls: 'auto',
+    cameraDragEnabled: true,
     invertCameraDrag: false,
     sensitivity: 1.0,
     autoAnnouncement: true,

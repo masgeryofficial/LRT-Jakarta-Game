@@ -115,6 +115,7 @@ export class LrtSimulatorEngine {
 
   // Camera orbit/drag state
   private dragActive = false;
+  private activePointerId: number | null = null;
   private lastPointerX = 0;
   private lastPointerY = 0;
   private camYaw = 0;
@@ -122,8 +123,12 @@ export class LrtSimulatorEngine {
   private freeOrbitYaw = 0.6;
   private freeOrbitPitch = 0.35;
   private freeOrbitDist = 28;
+  private cameraDragEnabled = true;
   private invertCameraDrag = false;
   private cameraSensitivity = 1.0;
+  private camBlendTimer = 0;
+  private camBlendDuration = 0.32;
+  private smoothedAccel = 0;
 
   private raycaster = new THREE.Raycaster();
   private pointerNdc = new THREE.Vector2();
@@ -143,13 +148,23 @@ export class LrtSimulatorEngine {
   private _lookTarget = new THREE.Vector3();
   private _camDesiredPos = new THREE.Vector3();
   private _camDesiredLook = new THREE.Vector3();
+  private _camFromPos = new THREE.Vector3();
+  private _camFromLook = new THREE.Vector3();
+  private _camForward = new THREE.Vector3();
+  private _camRight = new THREE.Vector3();
+  private _frontPos = new THREE.Vector3();
+  private _frontTan = new THREE.Vector3();
+  private _frontRight = new THREE.Vector3();
+  private _toAi = new THREE.Vector3();
+  private _toTrain = new THREE.Vector3();
   private _up = new THREE.Vector3(0, 1, 0);
 
   private resizeObserver: ResizeObserver;
   private keyDownHandler: (e: KeyboardEvent) => void;
   private pointerDownHandler: (e: PointerEvent) => void;
   private pointerMoveHandler: (e: PointerEvent) => void;
-  private pointerUpHandler: () => void;
+  private pointerUpHandler: (e: PointerEvent) => void;
+  private pointerCancelHandler: (e: PointerEvent) => void;
   private wheelHandler: (e: WheelEvent) => void;
   private contextLostHandler: (e: Event) => void;
 
@@ -226,10 +241,20 @@ export class LrtSimulatorEngine {
     this.keyDownHandler = (e) => this.handleKeyDown(e);
     this.pointerDownHandler = (e) => this.handlePointerDown(e);
     this.pointerMoveHandler = (e) => this.handlePointerMove(e);
-    this.pointerUpHandler = () => {
-      this.dragActive = false;
+    this.pointerUpHandler = (e) => {
+      if (this.activePointerId === null || e.pointerId === this.activePointerId) {
+        this.dragActive = false;
+        this.activePointerId = null;
+      }
+    };
+    this.pointerCancelHandler = (e) => {
+      if (this.activePointerId === null || e.pointerId === this.activePointerId) {
+        this.dragActive = false;
+        this.activePointerId = null;
+      }
     };
     this.wheelHandler = (e) => {
+      if (!this.cameraDragEnabled) return;
       if (this.cameraMode === 'free' || this.cameraMode === 'third_person') {
         this.freeOrbitDist = THREE.MathUtils.clamp(this.freeOrbitDist + e.deltaY * 0.025, 10, 95);
       }
@@ -239,10 +264,12 @@ export class LrtSimulatorEngine {
       this.callbacks.onContextLost();
     };
 
+    this.renderer.domElement.style.touchAction = this.cameraDragEnabled ? 'none' : 'auto';
     window.addEventListener('keydown', this.keyDownHandler);
     this.renderer.domElement.addEventListener('pointerdown', this.pointerDownHandler);
     window.addEventListener('pointermove', this.pointerMoveHandler);
     window.addEventListener('pointerup', this.pointerUpHandler);
+    window.addEventListener('pointercancel', this.pointerCancelHandler);
     this.renderer.domElement.addEventListener('wheel', this.wheelHandler, { passive: true });
     this.renderer.domElement.addEventListener('webglcontextlost', this.contextLostHandler);
 
@@ -324,9 +351,10 @@ export class LrtSimulatorEngine {
     });
     this.audio.setTrainId(cfg.trainId);
 
-    // Spawn companion AI LRT train automatically matching the selected route (runs on LEFT parallel track!)
+    // Spawn companion AI LRT train on the opposite parallel track running strictly in the opposite direction
+    const aiDirInit: RouteDirection = cfg.direction === 'forward' ? 'reverse' : 'forward';
     const aiDest =
-      cfg.direction === 'forward'
+      aiDirInit === 'forward'
         ? route.stations[route.stations.length - 1]
         : route.stations[0];
     this.aiTrain = buildTrain(cfg.trainId, this.textures, aiDest.shortName, true);
@@ -338,18 +366,23 @@ export class LrtSimulatorEngine {
     this.direction = cfg.direction;
     this.trackLine = cfg.direction === 'forward' ? 'A' : 'B';
 
-    // Start AI train visibly running side-by-side just ahead on the left track!
+    // Position oncoming AI train naturally ahead on the opposite parallel track (zero teleporting!)
     const dirSignInit = cfg.direction === 'forward' ? 1 : -1;
-    this.aiDir = cfg.direction;
-    this.aiMode = 'side_by_side';
+    const halfAiLen = this.aiTrain.spec.carCount * (this.aiTrain.spec.carLength + this.aiTrain.spec.gap) * 0.5;
+    const aiMin = this.track.bufferMinS + halfAiLen + 10;
+    const aiMax = this.track.bufferMaxS - halfAiLen - 10;
+    this.aiDir = aiDirInit;
+    this.aiMode = 'oncoming';
     this.aiModeTimer = 0;
-    this.aiS = THREE.MathUtils.clamp(
-      this.s + dirSignInit * 26,
-      this.track.bufferMinS + 68,
-      this.track.bufferMaxS - 68,
-    );
-    this.aiSpeedMs = 0;
+    const desiredStartAiS = this.s + dirSignInit * 195;
+    this.aiS =
+      desiredStartAiS >= aiMin && desiredStartAiS <= aiMax
+        ? desiredStartAiS
+        : THREE.MathUtils.clamp(this.s - dirSignInit * 195, aiMin, aiMax);
+    this.aiSpeedMs = 12.5;
     this.aiHornCooldown = 0;
+    this.smoothedAccel = 0;
+    this.camBlendTimer = 0;
     this.speedMs = 0;
     this.notch = 0;
     this.emergencyBrake = false;
@@ -433,10 +466,21 @@ export class LrtSimulatorEngine {
     this.audio.applySettings(s);
   }
 
-  public setControlPrefs(invertDrag: boolean, sensitivity: number, autoAnnounce: boolean): void {
+  public setControlPrefs(
+    invertDrag: boolean,
+    sensitivity: number,
+    autoAnnounce: boolean,
+    cameraDragEnabled = true,
+  ): void {
     this.invertCameraDrag = invertDrag;
     this.cameraSensitivity = sensitivity;
     this.autoAnnouncementEnabled = autoAnnounce;
+    this.cameraDragEnabled = cameraDragEnabled;
+    this.renderer.domElement.style.touchAction = cameraDragEnabled ? 'none' : 'auto';
+    if (!cameraDragEnabled) {
+      this.dragActive = false;
+      this.activePointerId = null;
+    }
   }
 
   public setWeather(weather: WeatherType): void {
@@ -522,8 +566,9 @@ export class LrtSimulatorEngine {
       if (this.autoAnnouncementEnabled && this.track) {
         const route = ROUTES[this.config.routeId];
         const stName = route.stations[stIdx]?.name || 'Stasiun';
+        const doorSideTxt = this.getDoorSideLabel();
         this.audio.playChimeAndAnnounce(
-          `Stasiun ${stName}. Pintu sebelah kanan dibuka. Harap berhati-hati melangkah dan perhatikan celah antara kereta dan peron.`,
+          `Stasiun ${stName}. Pintu sebelah ${doorSideTxt} dibuka. Harap berhati-hati melangkah dan perhatikan celah antara kereta dan peron.`,
           { priority: true },
         );
       }
@@ -581,40 +626,123 @@ export class LrtSimulatorEngine {
     this.showAlert('Klakson dibunyikan.', 'info', 1.4);
   }
 
+  private getDoorSideLabel(): 'kanan' | 'kiri' {
+    // Track A lies on +right of centerline (+s). When heading forward, platform is on train's RIGHT side; when reversed on same Track A, platform is on train's LEFT side.
+    if (this.trackLine === 'A') return this.direction === 'forward' ? 'kanan' : 'kiri';
+    return this.direction === 'forward' ? 'kiri' : 'kanan';
+  }
+
   public triggerAnnouncement(): void {
     const info = this.getNextStationInfo();
     const route = ROUTES[this.config.routeId];
     const dest = this.direction === 'forward' ? route.stations[route.stations.length - 1].name : route.stations[0].name;
+    const doorSideTxt = this.getDoorSideLabel();
+    const curIdx = this.findCurrentStationZone();
     const text =
-      this.findCurrentStationZone() >= 0
-        ? `Stasiun ${route.stations[this.findCurrentStationZone()].name}. Pintu sebelah kanan dibuka, harap berhati-hati melangkah dan perhatikan celah antara kereta dan peron. Perjalanan selanjutnya menuju ${dest}.`
+      curIdx >= 0
+        ? `Stasiun ${route.stations[curIdx].name}. Pintu sebelah ${doorSideTxt} dibuka, harap berhati-hati melangkah dan perhatikan celah antara kereta dan peron. Perjalanan selanjutnya menuju ${dest}.`
         : `Perhatian penumpang, stasiun berikutnya adalah Stasiun ${info.name}. Harap bersiap bagi penumpang yang akan turun dan utamakan tempat duduk prioritas bagi lansia, ibu hamil, penyandang disabilitas, serta penumpang membawa balita.`;
     this.audio.playChimeAndAnnounce(text, { priority: true });
     this.showAlert('Pengumuman stasiun disiarkan.', 'info', 2.4);
+  }
+
+  /**
+   * Reverse travel direction while staying strictly on the SAME track (zero unwanted track jump).
+   * Synchronizes train head/tail orientation, LED destination board, AI opposite heading, camera, and controls.
+   */
+  public reverseDirection(): void {
+    if (!this.track) return;
+    if (this.speedMs > 0.35 || this.doorState !== 'closed') {
+      this.showAlert('Hentikan kereta & tutup pintu sebelum membalik arah.', 'warning', 2.8);
+      this.audio.playAlertTone();
+      return;
+    }
+    this.direction = this.direction === 'forward' ? 'reverse' : 'forward';
+    this.aiDir = this.direction === 'forward' ? 'reverse' : 'forward';
+    this.notch = 0;
+    this.smoothedAccel = 0;
+    this.lastAnnouncedStation = -1;
+    this.safetyNoticeTimer = 22;
+    this.isTerminusReached = false;
+
+    const route = ROUTES[this.config.routeId];
+    const dest =
+      this.direction === 'forward'
+        ? route.stations[route.stations.length - 1].shortName
+        : route.stations[0].shortName;
+    const aiDest =
+      this.aiDir === 'forward'
+        ? route.stations[route.stations.length - 1].shortName
+        : route.stations[0].shortName;
+    this.train?.setDestination(dest);
+    this.aiTrain?.setDestination(aiDest);
+
+    this.placeTrainCars(0);
+    this.placeAiTrainCars();
+    this.resetCamera(true);
+    this.showAlert(`Arah dibalik di Jalur ${this.trackLine} menuju ${dest}.`, 'success', 3.0);
+    this.emitTelemetry();
   }
 
   public switchTrackAndReverse(): void {
     if (!this.track) return;
     if (this.speedMs > 0.35 || this.doorState !== 'closed') {
       this.showAlert('Hentikan kereta & tutup pintu untuk pindah jalur.', 'warning', 2.5);
+      this.audio.playAlertTone();
       return;
     }
     this.direction = this.direction === 'forward' ? 'reverse' : 'forward';
     this.trackLine = this.trackLine === 'A' ? 'B' : 'A';
+    this.aiDir = this.direction === 'forward' ? 'reverse' : 'forward';
+    this.notch = 0;
+    this.smoothedAccel = 0;
+    this.lastAnnouncedStation = -1;
+    this.safetyNoticeTimer = 22;
+
     const route = ROUTES[this.config.routeId];
     const dest = this.direction === 'forward' ? route.stations[route.stations.length - 1].shortName : route.stations[0].shortName;
+    const aiDest = this.aiDir === 'forward' ? route.stations[route.stations.length - 1].shortName : route.stations[0].shortName;
     this.train?.setDestination(dest);
+    this.aiTrain?.setDestination(aiDest);
     this.isTerminusReached = false;
+
+    this.placeTrainCars(0);
+    this.placeAiTrainCars();
+    this.resetCamera(true);
     this.showAlert(`Berpindah ke Jalur ${this.trackLine} menuju ${dest}.`, 'success', 3.0);
     this.emitTelemetry();
   }
 
   public setCameraMode(mode: CameraMode): void {
+    if (this.cameraMode !== mode) {
+      this._camFromPos.copy(this.camera.position);
+      this.camera.getWorldDirection(this._camFromLook).multiplyScalar(25).add(this.camera.position);
+      this.camBlendTimer = this.camBlendDuration;
+    }
     this.cameraMode = mode;
     this.camYaw = 0;
     this.camPitch = 0;
     const inside = mode === 'driver' || mode === 'passenger' || mode === 'interior';
     this.audio.setAcousticMode(inside, 0);
+    this.emitTelemetry();
+  }
+
+  public resetCamera(silent = false): void {
+    this.camYaw = 0;
+    this.camPitch = 0;
+    this.freeOrbitYaw = this.cameraMode === 'free' ? 0.6 : 0;
+    this.freeOrbitPitch = 0.35;
+    this.freeOrbitDist = 28;
+    this.camera.up.set(0, 1, 0);
+    if (this.cameraMode === 'front') {
+      this.camBlendTimer = 0;
+      this.snapCameraImmediate();
+    } else {
+      this._camFromPos.copy(this.camera.position);
+      this.camera.getWorldDirection(this._camFromLook).multiplyScalar(25).add(this.camera.position);
+      this.camBlendTimer = 0.25;
+    }
+    if (!silent) this.showAlert('Sudut kamera direset ke tengah.', 'info', 1.5);
     this.emitTelemetry();
   }
 
@@ -789,7 +917,8 @@ export class LrtSimulatorEngine {
       if (this.s > this.track.totalLength - 140) this.s = 120;
       this.wheelRotation += (11.5 * dt) / 0.42;
       this.placeTrainCars(dt);
-      this.track.updateSignals(this.s, 'forward');
+      const aiTrackLineMenu: 'A' | 'B' = this.trackLine === 'A' ? 'B' : 'A';
+      this.track.updateSignals(this.s, 'forward', this.trackLine, this.aiS, aiTrackLineMenu);
 
       const focus = this.train.cars[0].position;
       const { nightFactor, rainFactor } = this.envRig.update(
@@ -899,11 +1028,19 @@ export class LrtSimulatorEngine {
       accel = -0.055 - this.speedMs * 0.008;
     }
 
-    // Slope gravity component
-    accel -= (gradPct / 100) * 1.4;
+    // Slope gravity component + jerk-limited smooth acceleration curve for realistic ride comfort
+    const targetAccel = accel - (gradPct / 100) * 1.4;
+    this.smoothedAccel = this.emergencyBrake
+      ? targetAccel
+      : THREE.MathUtils.damp(this.smoothedAccel, targetAccel, 6.5, dt);
 
-    this.speedMs = THREE.MathUtils.clamp(this.speedMs + accel * dt, 0, (spec.maxSpeedKmh + 10) / 3.6);
-    if (this.speedMs < 0.05 && this.notch <= 0) this.speedMs = 0;
+    this.speedMs = THREE.MathUtils.clamp(
+      this.speedMs + this.smoothedAccel * dt,
+      0,
+      (spec.maxSpeedKmh + 10) / 3.6,
+    );
+    if (this.speedMs < 0.05 && this.notch <= 0 && !this.emergencyBrake) this.speedMs = 0;
+    if (this.speedMs < 0.05 && this.emergencyBrake) this.speedMs = 0;
 
     const dirSign = this.direction === 'forward' ? 1 : -1;
     const stepM = this.speedMs * dt;
@@ -958,8 +1095,9 @@ export class LrtSimulatorEngine {
     ) {
       this.lastAnnouncedStation = nextInfo.idx;
       this.safetyNoticeTimer = Math.max(this.safetyNoticeTimer, 18);
+      const doorSideTxt = this.getDoorSideLabel();
       this.audio.playChimeAndAnnounce(
-        `Perhatian penumpang, sesaat lagi kereta akan tiba di Stasiun ${nextInfo.name}. Pintu sebelah kanan akan dibuka. Harap bersiap dan periksa kembali barang bawaan Anda.`,
+        `Perhatian penumpang, sesaat lagi kereta akan tiba di Stasiun ${nextInfo.name}. Pintu sebelah ${doorSideTxt} akan dibuka. Harap bersiap dan periksa kembali barang bawaan Anda.`,
       );
     }
 
@@ -1008,7 +1146,8 @@ export class LrtSimulatorEngine {
     }
 
     // Update signals, lighting, environment, traffic, realistic humans (station + inside carriages)
-    const sigAspect = this.track.updateSignals(this.s, this.direction);
+    const aiTrackLineNow: 'A' | 'B' = this.trackLine === 'A' ? 'B' : 'A';
+    const sigAspect = this.track.updateSignals(this.s, this.direction, this.trackLine, this.aiS, aiTrackLineNow);
     const focus = this.train.cars[0].position;
     const preset = GRAPHICS_PRESETS[this.graphicsQuality];
     const { nightFactor, rainFactor } = this.envRig.update(
@@ -1023,6 +1162,10 @@ export class LrtSimulatorEngine {
     const rush = isRushHour(this.timeHour) ? 1.0 : 0.35;
     const doorsOpenNow = this.doorState === 'open' || this.doorState === 'opening';
     const humanPlatformSide: -1 | 1 = this.trackLine === 'A' ? 1 : -1;
+    const paxDoorLocalSide: -1 | 1 =
+      this.trackLine === 'A'
+        ? this.direction === 'forward' ? -1 : 1
+        : this.direction === 'forward' ? 1 : -1;
     const lateralSway = Math.sin(this.suspPhase * 0.85) * 0.008 * Math.min(1, this.speedMs / 18);
 
     this.city.setNightFactor(nightFactor);
@@ -1041,7 +1184,7 @@ export class LrtSimulatorEngine {
       accelMs2,
       lateralSway,
       this.doorProgress,
-      -1,
+      paxDoorLocalSide,
       rush,
       preset.npcDensity,
       carriageUpdateMode,
@@ -1166,59 +1309,31 @@ export class LrtSimulatorEngine {
   private stepAiTrain(dt: number, nightFactor: number, rainFactor: number, isMenuPreview: boolean): void {
     if (!this.track || !this.aiTrain) return;
     const dirSign = this.direction === 'forward' ? 1 : -1;
-    const halfTrainLen = this.aiTrain.spec.carCount * (this.aiTrain.spec.carLength + this.aiTrain.spec.gap) * 0.5;
-    const safeMin = this.track.bufferMinS + halfTrainLen + 6;
-    const safeMax = this.track.bufferMaxS - halfTrainLen - 6;
+    const halfTrainLen =
+      this.aiTrain.spec.carCount * (this.aiTrain.spec.carLength + this.aiTrain.spec.gap) * 0.5;
+    const safeMin = this.track.bufferMinS + halfTrainLen + 10;
+    const safeMax = this.track.bufferMaxS - halfTrainLen - 10;
 
     this.aiHornCooldown = Math.max(0, this.aiHornCooldown - dt);
     this.aiModeTimer += dt;
 
-    // Combined dynamic scheduling: alternate between side-by-side overtaking & oncoming pass!
+    // Realistic Indonesian dual-track operation: AI train ALWAYS travels in the opposite direction on the parallel track!
+    this.aiDir = this.direction === 'forward' ? 'reverse' : 'forward';
+    this.aiMode = 'oncoming';
+    const aiDirSign = this.aiDir === 'forward' ? 1 : -1;
+    const trackLimitMs = this.track.getSpeedLimitAt(this.aiS) / 3.6;
+    const targetSpd = isMenuPreview ? Math.min(12.5, trackLimitMs) : Math.min(16.5, trackLimitMs);
+    this.aiSpeedMs = THREE.MathUtils.damp(this.aiSpeedMs, targetSpd, 1.4, dt);
+    this.aiS += aiDirSign * this.aiSpeedMs * dt;
+
+    // Recycle smoothly far outside player sight when passing terminus overrun (never teleport mid-screen!)
     const relAlong = (this.aiS - this.s) * dirSign;
-    if (isMenuPreview) {
-      this.aiDir = this.direction;
-      this.aiMode = 'side_by_side';
-      this.aiSpeedMs = 10.5;
-      this.aiS += dirSign * this.aiSpeedMs * dt;
-      if (Math.abs(this.aiS - this.s) > 160) {
-        this.aiS = this.s - dirSign * 140;
-      }
-    } else if (this.aiMode === 'side_by_side') {
-      this.aiDir = this.direction;
-      const desiredSpeed = Math.max(
-        5.5,
-        Math.min(this.track.getSpeedLimitAt(this.aiS) / 3.6, this.speedMs + (relAlong < 20 ? 3.2 : -1.8)),
-      );
-      this.aiSpeedMs = THREE.MathUtils.damp(this.aiSpeedMs, desiredSpeed, 1.1, dt);
-      this.aiS += dirSign * this.aiSpeedMs * dt;
-
-      // Switch to dramatic oncoming pass every ~34s or if too far behind/ahead
-      if (this.aiModeTimer > 34 || Math.abs(relAlong) > 220) {
-        this.aiMode = 'oncoming';
-        this.aiDir = this.direction === 'forward' ? 'reverse' : 'forward';
-        this.aiModeTimer = 0;
-        const spawnAhead = this.s + dirSign * 260;
-        if (spawnAhead > safeMin && spawnAhead < safeMax) {
-          this.aiS = spawnAhead;
-        } else {
-          this.aiMode = 'side_by_side';
-          this.aiDir = this.direction;
-          this.aiS = THREE.MathUtils.clamp(this.s - dirSign * 110, safeMin, safeMax);
-        }
-      }
-    } else {
-      // Oncoming express train approaching on left parallel track with headlights!
-      const aiDirSign = this.aiDir === 'forward' ? 1 : -1;
-      const targetSpd = Math.min(18.5, this.track.getSpeedLimitAt(this.aiS) / 3.6);
-      this.aiSpeedMs = THREE.MathUtils.damp(this.aiSpeedMs, targetSpd, 1.8, dt);
-      this.aiS += aiDirSign * this.aiSpeedMs * dt;
-
-      // Return to side-by-side overtaking once well past the player
-      if (relAlong < -190 || this.aiModeTimer > 28) {
-        this.aiMode = 'side_by_side';
-        this.aiDir = this.direction;
-        this.aiModeTimer = 0;
-        this.aiS = THREE.MathUtils.clamp(this.s - dirSign * 120, safeMin, safeMax);
+    if (this.aiS <= safeMin || this.aiS >= safeMax) {
+      this.aiS = aiDirSign > 0 ? safeMin + 2 : safeMax - 2;
+    } else if (relAlong < -520) {
+      const respawnAhead = this.s + dirSign * 440;
+      if (respawnAhead > safeMin && respawnAhead < safeMax) {
+        this.aiS = respawnAhead;
       }
     }
 
@@ -1233,16 +1348,15 @@ export class LrtSimulatorEngine {
 
     this.placeAiTrainCars();
 
-    // Real spatial audio with Doppler shift + stereo pan + oncoming horn salute!
+    // Zero-GC spatial audio with Doppler shift + stereo pan + oncoming horn salute!
     const aiLead = this.aiTrain.cars[0];
     const dist = this.camera.position.distanceTo(aiLead.position);
     this.aiDistanceToPlayer = Math.abs(this.aiS - this.s);
 
-    const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
-    const toAi = new THREE.Vector3().subVectors(aiLead.position, this.camera.position);
-    const pan = toAi.lengthSq() > 0.01 ? camRight.dot(toAi.clone().normalize()) : -0.6;
+    this._camRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+    this._toAi.subVectors(aiLead.position, this.camera.position);
+    const pan = this._toAi.lengthSq() > 0.01 ? this._camRight.dot(this._toAi.normalize()) : -0.6;
 
-    const aiDirSign = this.aiDir === 'forward' ? 1 : -1;
     const playerVelAlong = this.speedMs * dirSign;
     const aiVelAlong = this.aiSpeedMs * aiDirSign;
     const relPosAlong = this.aiS - this.s;
@@ -1250,8 +1364,8 @@ export class LrtSimulatorEngine {
 
     if (!isMenuPreview) {
       this.audio.updateAiTrainAudio(pan, dist, this.aiSpeedMs * 3.6, closingSpeedMs);
-      if (this.aiMode === 'oncoming' && dist > 18 && dist < 85 && relAlong > 12 && this.aiHornCooldown <= 0) {
-        this.aiHornCooldown = 14;
+      if (dist > 18 && dist < 85 && relAlong > 12 && this.aiHornCooldown <= 0) {
+        this.aiHornCooldown = 16;
         this.audio.playAiPassHorn(pan, dist);
       }
     }
@@ -1270,78 +1384,85 @@ export class LrtSimulatorEngine {
     this.camera.lookAt(this._camDesiredLook);
   }
 
-  private snapCameraImmediate(): void {
-    if (!this.train) return;
-    const lead = this.train.cars[0];
-    this._camDesiredPos.set(0, 2.55, lead.position.z);
-    this.camera.position.copy(lead.position).add(new THREE.Vector3(18, 9, 20));
-    this.camera.lookAt(lead.position);
-  }
-
-  private updateCamera(dt: number, speedKmh: number): void {
-    if (!this.train) return;
+  private computeCameraDesiredPose(): void {
+    if (!this.train || !this.track) return;
     const lead = this.train.cars[0];
     const rear = this.train.cars[this.train.cars.length - 1];
-    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(lead.quaternion).normalize();
-    const right = new THREE.Vector3().crossVectors(forward, this._up).normalize();
-
-    // Subtle FOV widening with speed
-    const targetFov = this.cameraMode === 'driver' ? 62 + (speedKmh / 80) * 6 : 60 + (speedKmh / 80) * 4;
-    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
-    this.camera.updateProjectionMatrix();
+    this._camForward.set(0, 0, 1).applyQuaternion(lead.quaternion).normalize();
+    this._camRight.crossVectors(this._camForward, this._up).normalize();
 
     const halfL = this.train.spec.carLength / 2;
+    const yawSin = Math.sin(this.camYaw);
+    const pitchSin = Math.sin(this.camPitch);
+
     if (this.cameraMode === 'driver') {
-      // Positioned cleanly INSIDE the FrontSide cab nose shell behind the desk for 100% unobstructed windshield view!
-      this._camDesiredPos.copy(lead.position).addScaledVector(forward, halfL - 1.42).addScaledVector(this._up, 2.58);
+      this._camDesiredPos
+        .copy(lead.position)
+        .addScaledVector(this._camForward, halfL - 1.42)
+        .addScaledVector(this._up, 2.58);
       this._camDesiredLook
         .copy(this._camDesiredPos)
-        .addScaledVector(forward, 26)
-        .addScaledVector(right, Math.sin(this.camYaw) * 14)
-        .addScaledVector(this._up, -1.6 + Math.sin(this.camPitch) * 10);
-      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-18 * dt));
-      this.camera.lookAt(this._camDesiredLook);
+        .addScaledVector(this._camForward, 26)
+        .addScaledVector(this._camRight, yawSin * 14)
+        .addScaledVector(this._up, -1.6 + pitchSin * 10);
     } else if (this.cameraMode === 'front') {
-      this._camDesiredPos.copy(lead.position).addScaledVector(forward, halfL + 2.4).addScaledVector(this._up, 2.2);
-      this._camDesiredLook.copy(this._camDesiredPos).addScaledVector(forward, 30).addScaledVector(this._up, -0.5);
-      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-16 * dt));
-      this.camera.lookAt(this._camDesiredLook);
+      // Rock-solid rail-locked Front Camera: sampled straight from spline centerline — ZERO bobY, ZERO swayRoll, ZERO jitter!
+      const spec = this.train.spec;
+      const dirSign = this.direction === 'forward' ? 1 : -1;
+      const halfTrainLen = ((spec.carCount - 1) * (spec.carLength + spec.gap)) / 2;
+      const frontS = this.s + dirSign * (halfTrainLen + halfL + 2.3);
+      const lookS = frontS + dirSign * 42;
+      this.track.getPointAndFrame(frontS, this.trackLine, this._frontPos, this._frontTan, this._frontRight);
+      this._frontTan.multiplyScalar(dirSign);
+      this._frontRight.crossVectors(this._frontTan, this._up).normalize();
+      this._camDesiredPos.copy(this._frontPos).addScaledVector(this._up, 2.28);
+
+      // Pure spline forward look + optional user drag yaw/pitch (clamped safely ahead of the nose)
+      this.track.getPointAndFrame(lookS, this.trackLine, this._camDesiredLook, this._tan, this._right);
+      this._camDesiredLook
+        .addScaledVector(this._up, 1.95 + pitchSin * 14)
+        .addScaledVector(this._frontRight, yawSin * 20);
     } else if (this.cameraMode === 'rear') {
-      this._camDesiredPos.copy(rear.position).addScaledVector(forward, -12).addScaledVector(this._up, 4.4);
-      this._camDesiredLook.copy(lead.position).addScaledVector(this._up, 2.2);
-      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-10 * dt));
-      this.camera.lookAt(this._camDesiredLook);
+      this._camDesiredPos
+        .copy(rear.position)
+        .addScaledVector(this._camForward, -12)
+        .addScaledVector(this._camRight, yawSin * 6)
+        .addScaledVector(this._up, 4.4 + pitchSin * 3);
+      this._camDesiredLook
+        .copy(lead.position)
+        .addScaledVector(this._camRight, yawSin * 8)
+        .addScaledVector(this._up, 2.2 + pitchSin * 5);
     } else if (this.cameraMode === 'side') {
-      this._camDesiredPos.copy(lead.position).addScaledVector(right, 15.5).addScaledVector(this._up, 3.8).addScaledVector(forward, 4);
+      this._camDesiredPos
+        .copy(lead.position)
+        .addScaledVector(this._camRight, 15.5)
+        .addScaledVector(this._up, 3.8 + pitchSin * 4)
+        .addScaledVector(this._camForward, 4 + yawSin * 12);
       this._camDesiredLook.copy(lead.position).addScaledVector(this._up, 2.0);
-      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-8 * dt));
-      this.camera.lookAt(this._camDesiredLook);
     } else if (this.cameraMode === 'passenger') {
       const mid = this.train.cars[Math.min(1, this.train.cars.length - 1)];
-      this._camDesiredPos.copy(mid.position).addScaledVector(right, -0.68).addScaledVector(this._up, 2.25);
+      this._camDesiredPos.copy(mid.position).addScaledVector(this._camRight, -0.68).addScaledVector(this._up, 2.25);
       this._camDesiredLook
         .copy(this._camDesiredPos)
-        .addScaledVector(right, 16)
-        .addScaledVector(forward, 6 + Math.sin(this.camYaw) * 14);
-      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-14 * dt));
-      this.camera.lookAt(this._camDesiredLook);
+        .addScaledVector(this._camRight, 16)
+        .addScaledVector(this._camForward, 6 + yawSin * 14)
+        .addScaledVector(this._up, pitchSin * 8);
     } else if (this.cameraMode === 'interior') {
       const mid = this.train.cars[0];
-      this._camDesiredPos.copy(mid.position).addScaledVector(forward, -4.6).addScaledVector(this._up, 2.45);
-      this._camDesiredLook.copy(mid.position).addScaledVector(forward, 10).addScaledVector(this._up, 1.9);
-      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-14 * dt));
-      this.camera.lookAt(this._camDesiredLook);
+      this._camDesiredPos.copy(mid.position).addScaledVector(this._camForward, -4.6).addScaledVector(this._up, 2.45);
+      this._camDesiredLook
+        .copy(mid.position)
+        .addScaledVector(this._camForward, 10)
+        .addScaledVector(this._camRight, yawSin * 12)
+        .addScaledVector(this._up, 1.9 + pitchSin * 6);
     } else if (this.cameraMode === 'third_person') {
       this._camDesiredPos
         .copy(lead.position)
-        .addScaledVector(forward, -22)
-        .addScaledVector(right, Math.sin(this.freeOrbitYaw) * 12)
+        .addScaledVector(this._camForward, -22)
+        .addScaledVector(this._camRight, Math.sin(this.freeOrbitYaw) * 14)
         .addScaledVector(this._up, 8.2 + Math.sin(this.freeOrbitPitch) * 6);
-      this._camDesiredLook.copy(lead.position).addScaledVector(forward, 8).addScaledVector(this._up, 1.8);
-      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-7 * dt));
-      this.camera.lookAt(this._camDesiredLook);
+      this._camDesiredLook.copy(lead.position).addScaledVector(this._camForward, 8).addScaledVector(this._up, 1.8);
     } else {
-      // Free orbit camera around train
       const hDist = Math.cos(this.freeOrbitPitch) * this.freeOrbitDist;
       this._camDesiredPos.set(
         lead.position.x + Math.sin(this.freeOrbitYaw) * hDist,
@@ -1349,20 +1470,74 @@ export class LrtSimulatorEngine {
         lead.position.z + Math.cos(this.freeOrbitYaw) * hDist,
       );
       this._camDesiredLook.copy(lead.position).addScaledVector(this._up, 2.0);
-      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-9 * dt));
+    }
+  }
+
+  private snapCameraImmediate(): void {
+    if (!this.train || !this.track) return;
+    this.computeCameraDesiredPose();
+    this.camera.up.set(0, 1, 0);
+    this.camera.position.copy(this._camDesiredPos);
+    this.camera.lookAt(this._camDesiredLook);
+  }
+
+  private updateCamera(dt: number, speedKmh: number): void {
+    if (!this.train || !this.track) return;
+    const lead = this.train.cars[0];
+
+    // Keep FOV strictly fixed on Front Camera (zero speed-pumping distortion!); gentle dynamic FOV on other cameras
+    const targetFov =
+      this.cameraMode === 'front'
+        ? 58
+        : this.cameraMode === 'driver'
+          ? 62 + (speedKmh / 80) * 5
+          : 60 + (speedKmh / 80) * 3.5;
+    const nextFov =
+      this.cameraMode === 'front'
+        ? targetFov
+        : THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
+    if (Math.abs(nextFov - this.camera.fov) > 0.01) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    this.computeCameraDesiredPose();
+    this.camera.up.set(0, 1, 0);
+
+    if (this.camBlendTimer > 0) {
+      // Smooth camera switch cross-fade, then settle cleanly
+      this.camBlendTimer = Math.max(0, this.camBlendTimer - dt);
+      const t = 1 - this.camBlendTimer / Math.max(0.01, this.camBlendDuration);
+      const ease = 1 - Math.pow(1 - t, 3);
+      this.camera.position.lerpVectors(this._camFromPos, this._camDesiredPos, ease);
+      this._lookTarget.lerpVectors(this._camFromLook, this._camDesiredLook, ease);
+      this.camera.lookAt(this._lookTarget);
+    } else if (this.cameraMode === 'front') {
+      // Lock Front Camera directly onto spline target with ZERO frame-lag spring jitter or roll!
+      this.camera.position.copy(this._camDesiredPos);
+      this.camera.lookAt(this._camDesiredLook);
+    } else {
+      const stiffness =
+        this.cameraMode === 'driver'
+          ? 20
+          : this.cameraMode === 'passenger' || this.cameraMode === 'interior'
+            ? 15
+            : this.cameraMode === 'rear'
+              ? 10
+              : 8;
+      this.camera.position.lerp(this._camDesiredPos, 1 - Math.exp(-stiffness * dt));
       this.camera.lookAt(this._camDesiredLook);
     }
 
-    // Spatial 4D acoustic muffling & exterior stereo panning
+    // Zero-GC spatial 4D acoustic muffling & exterior stereo panning
     const insideCabin =
       this.cameraMode === 'driver' || this.cameraMode === 'passenger' || this.cameraMode === 'interior';
     let pan = 0;
     if (!insideCabin) {
-      const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
-      const toTrain = new THREE.Vector3().subVectors(lead.position, this.camera.position);
-      if (toTrain.lengthSq() > 0.01) {
-        toTrain.normalize();
-        pan = camRight.dot(toTrain);
+      this._camRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+      this._toTrain.subVectors(lead.position, this.camera.position);
+      if (this._toTrain.lengthSq() > 0.01) {
+        pan = this._camRight.dot(this._toTrain.normalize());
       }
     }
     this.audio.setAcousticMode(insideCabin, pan);
@@ -1402,6 +1577,7 @@ export class LrtSimulatorEngine {
       trackLine: this.trackLine,
       canSwitchTrack:
         stIdx === 0 || stIdx === route.stations.length - 1,
+      canReverseDirection: this.speedMs <= 0.35 && this.doorState === 'closed',
       timeHour: this.timeHour,
       formattedTime: formatClock(this.timeHour),
       weather: this.weather,
@@ -1413,6 +1589,12 @@ export class LrtSimulatorEngine {
       comfortRating: Math.round(this.comfortRating),
       punctualitySeconds: 0,
       cameraMode: this.cameraMode,
+      cameraOffsetActive:
+        Math.abs(this.camYaw) > 0.03 ||
+        Math.abs(this.camPitch) > 0.03 ||
+        (this.cameraMode === 'third_person' && Math.abs(this.freeOrbitYaw) > 0.05) ||
+        (this.cameraMode === 'free' &&
+          (Math.abs(this.freeOrbitYaw - 0.6) > 0.05 || Math.abs(this.freeOrbitDist - 28) > 1.5)),
       gradientPercent: this.track ? this.track.getGradientAt(this.s) : 0,
       curveRadiusHint: speedLimitKmh <= 50 ? 'Tikungan Tajam' : speedLimitKmh <= 65 ? 'Tikungan Sedang' : 'Jalur Lurus',
       activeAlert: this.activeAlert,
@@ -1426,7 +1608,7 @@ export class LrtSimulatorEngine {
       emergencyBrakeCount: this.emergencyBrakeCount,
       psdAligned: stIdx >= 0 && Math.abs(alignM) <= 5.5,
       aiTrainDistanceM: Math.round(this.aiDistanceToPlayer),
-      aiTrainMode: this.aiDistanceToPlayer > 175 ? 'away' : this.aiMode,
+      aiTrainMode: this.aiDistanceToPlayer > 175 ? 'away' : 'oncoming',
     };
     this.callbacks.onTelemetry(snap);
   }
@@ -1440,12 +1622,13 @@ export class LrtSimulatorEngine {
       this.toggleEmergencyBrake();
     } else if (e.key === 'o' || e.key === 'O' || e.key === 'd' || e.key === 'D') this.toggleDoors();
     else if (e.key === 'l' || e.key === 'L') this.toggleLights();
-    else if (e.key === 'k' || e.key === 'K' || e.key === 'h' || e.key === 'H') {
-      if (e.key === 'k' || e.key === 'K') this.playHorn();
-    } else if (e.key === 'c' || e.key === 'C') this.cycleCamera();
+    else if (e.key === 'k' || e.key === 'K') this.playHorn();
+    else if (e.key === 'c' || e.key === 'C') this.cycleCamera();
+    else if (e.key === 'r' || e.key === 'R') this.resetCamera();
     else if (e.key === 'a' || e.key === 'A') this.toggleDrivingMode();
     else if (e.key === 'p' || e.key === 'P') this.triggerAnnouncement();
     else if (e.key === 't' || e.key === 'T') this.switchTrackAndReverse();
+    else if (e.key === 'v' || e.key === 'V') this.reverseDirection();
     else if (e.key >= '1' && e.key <= '8') {
       const order: CameraMode[] = ['driver', 'third_person', 'front', 'rear', 'side', 'passenger', 'interior', 'free'];
       this.setCameraMode(order[Number(e.key) - 1]);
@@ -1454,11 +1637,10 @@ export class LrtSimulatorEngine {
 
   private handlePointerDown(e: PointerEvent): void {
     this.audio.unlock();
-    this.dragActive = true;
-    this.lastPointerX = e.clientX;
-    this.lastPointerY = e.clientY;
+    // Ignore secondary pointers so multi-touch never hijacks camera drag
+    if (this.activePointerId !== null && this.activePointerId !== e.pointerId) return;
 
-    // Interactive 3D cab raycasting!
+    // Interactive 3D cab raycasting (works even if camera drag is disabled)
     if (this.activeMode === 'playing' && this.cameraMode === 'driver' && this.train) {
       const rect = this.renderer.domElement.getBoundingClientRect();
       this.pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -1472,12 +1654,20 @@ export class LrtSimulatorEngine {
         else if (action === 'door_close') this.closeDoors();
         else if (action === 'horn') this.playHorn();
         else if (action === 'toggle_throttle_step') this.stepNotch(1);
+        return; // Don't start camera drag when clicking a 3D cab button!
       }
     }
+
+    if (!this.cameraDragEnabled) return;
+    this.dragActive = true;
+    this.activePointerId = e.pointerId;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
   }
 
   private handlePointerMove(e: PointerEvent): void {
-    if (!this.dragActive || this.activeMode !== 'playing') return;
+    if (!this.cameraDragEnabled || !this.dragActive || this.activeMode !== 'playing') return;
+    if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
     const dx = (e.clientX - this.lastPointerX) * 0.005 * this.cameraSensitivity * (this.invertCameraDrag ? -1 : 1);
     const dy = (e.clientY - this.lastPointerY) * 0.005 * this.cameraSensitivity * (this.invertCameraDrag ? -1 : 1);
     this.lastPointerX = e.clientX;
@@ -1486,6 +1676,10 @@ export class LrtSimulatorEngine {
     if (this.cameraMode === 'free' || this.cameraMode === 'third_person') {
       this.freeOrbitYaw -= dx;
       this.freeOrbitPitch = THREE.MathUtils.clamp(this.freeOrbitPitch + dy, 0.08, 1.25);
+    } else if (this.cameraMode === 'front') {
+      // Gentle bounded drag on Front Camera without flipping behind the nose
+      this.camYaw = THREE.MathUtils.clamp(this.camYaw - dx, -0.65, 0.65);
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch - dy, -0.28, 0.35);
     } else {
       this.camYaw = THREE.MathUtils.clamp(this.camYaw - dx, -1.0, 1.0);
       this.camPitch = THREE.MathUtils.clamp(this.camPitch - dy, -0.5, 0.5);
@@ -1509,6 +1703,7 @@ export class LrtSimulatorEngine {
     this.renderer.domElement.removeEventListener('pointerdown', this.pointerDownHandler);
     window.removeEventListener('pointermove', this.pointerMoveHandler);
     window.removeEventListener('pointerup', this.pointerUpHandler);
+    window.removeEventListener('pointercancel', this.pointerCancelHandler);
     this.renderer.domElement.removeEventListener('wheel', this.wheelHandler);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.contextLostHandler);
     this.clearWorld();

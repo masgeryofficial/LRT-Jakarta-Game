@@ -4,6 +4,7 @@ import { ProceduralTexturePack } from './textures';
 
 export interface SignalLightRef {
   s: number;
+  side: 'A' | 'B';
   greenMat: THREE.MeshBasicMaterial;
   yellowMat: THREE.MeshBasicMaterial;
   redMat: THREE.MeshBasicMaterial;
@@ -26,7 +27,13 @@ export interface BuiltTrack {
   getSpeedLimitAt: (s: number) => number;
   getGradientAt: (s: number) => number;
   signals: SignalLightRef[];
-  updateSignals: (trainS: number, direction: 'forward' | 'reverse') => SignalAspect;
+  updateSignals: (
+    trainS: number,
+    direction: 'forward' | 'reverse',
+    trackLine?: 'A' | 'B',
+    aiS?: number,
+    aiTrackLine?: 'A' | 'B',
+  ) => SignalAspect;
   dispose: () => void;
 }
 
@@ -93,11 +100,12 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
   controlPoints.push(lastPt.clone().addScaledVector(endDir, 40));
   controlPoints.push(lastPt.clone().addScaledVector(endDir, 88));
 
-  const centerCurve = new THREE.CatmullRomCurve3(controlPoints, false, 'catmullrom', 0.35);
+  // Centripetal Catmull-Rom prevents loops, cusps, and pinching on uneven station spacings!
+  const centerCurve = new THREE.CatmullRomCurve3(controlPoints, false, 'centripetal', 0.5);
   const totalLength = centerCurve.getLength();
 
-  // Compute exact arc-length positions for each station
-  const samples = 2800;
+  // Compute exact arc-length positions for each station with high precision
+  const samples = 3600;
   const sampledPts = centerCurve.getSpacedPoints(samples);
   const stationDistances: number[] = route.stations.map((st) => {
     const target = new THREE.Vector3(st.x, st.y, st.z);
@@ -158,24 +166,25 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     metalness: 0.1,
   });
 
-  const segLen = 10;
+  // 6m chords with 0.42m overlap keep inner/outer curved rails & viaduct deck silky smooth without gaps or kinks!
+  const segLen = 6;
   const segCount = Math.ceil(totalLength / segLen);
   const up = new THREE.Vector3(0, 1, 0);
 
   // Authentic precast U-girder cross-section components!
-  const deckBaseGeo = new THREE.BoxGeometry(9.6, 0.92, segLen + 0.35);
+  const deckBaseGeo = new THREE.BoxGeometry(9.6, 0.92, segLen + 0.42);
   const deckBaseInst = new THREE.InstancedMesh(deckBaseGeo, concreteMat, segCount);
   deckBaseInst.receiveShadow = true;
 
-  const centerWalkGeo = new THREE.BoxGeometry(1.05, 0.42, segLen + 0.35);
+  const centerWalkGeo = new THREE.BoxGeometry(1.05, 0.42, segLen + 0.42);
   const centerWalkInst = new THREE.InstancedMesh(centerWalkGeo, darkConcreteMat, segCount);
 
   // Sloped U-girder side webs (outer flange walls!)
-  const uWingGeo = new THREE.BoxGeometry(0.46, 1.32, segLen + 0.32);
+  const uWingGeo = new THREE.BoxGeometry(0.46, 1.32, segLen + 0.40);
   const uWingInst = new THREE.InstancedMesh(uWingGeo, concreteMat, segCount * 2);
 
   // Vertical louvered noise barriers (ONLY outside stations to prevent clipping!)
-  const barrierGeo = new THREE.BoxGeometry(0.22, 1.38, segLen + 0.18);
+  const barrierGeo = new THREE.BoxGeometry(0.22, 1.38, segLen + 0.24);
   const barrierInst = new THREE.InstancedMesh(barrierGeo, barrierMat, segCount * 2);
 
   // Expansion joint dark seam markers every 30m
@@ -184,9 +193,9 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
   const jointInst = new THREE.InstancedMesh(jointGeo, new THREE.MeshStandardMaterial({ color: 0x262d38, roughness: 0.9 }), jointCount);
 
   // Steel rails & 750V DC third rail shrouds
-  const railGeo = new THREE.BoxGeometry(0.11, 0.18, segLen + 0.32);
+  const railGeo = new THREE.BoxGeometry(0.11, 0.18, segLen + 0.42);
   const railInst = new THREE.InstancedMesh(railGeo, railMat, segCount * 4);
-  const thirdRailGeo = new THREE.BoxGeometry(0.16, 0.2, segLen + 0.32);
+  const thirdRailGeo = new THREE.BoxGeometry(0.16, 0.2, segLen + 0.42);
   const thirdRailInst = new THREE.InstancedMesh(thirdRailGeo, thirdRailCoverMat, segCount * 2);
 
   // Concrete piers spaced every 30m (matching real LRT Jabodebek span length!)
@@ -360,7 +369,7 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
   addBufferStop(bufferMinS);
   addBufferStop(bufferMaxS);
 
-  // Crossover switch ties right outside terminus stations
+  // Crossover switch ties seated flush to railhead height right outside terminus stations
   const addTerminusCrossover = (sPos: number) => {
     const u = THREE.MathUtils.clamp(sPos / totalLength, 0.01, 0.99);
     centerCurve.getPointAt(u, pos);
@@ -368,19 +377,26 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     const xOver = new THREE.Group();
     xOver.position.copy(pos);
     xOver.lookAt(pos.clone().add(tan));
-    const diag1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.19, 26), railMat);
-    diag1.position.set(0, 0.13, 0);
-    diag1.rotation.y = Math.atan2(TRACK_OFFSET * 2, 24);
-    const diag2 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.19, 26), railMat);
-    diag2.position.set(0, 0.13, 0);
-    diag2.rotation.y = -Math.atan2(TRACK_OFFSET * 2, 24);
-    xOver.add(diag1, diag2);
+    const spanLen = 22;
+    const angle = Math.atan2(TRACK_OFFSET * 2, spanLen);
+    const diagLen = Math.hypot(TRACK_OFFSET * 2, spanLen);
+    const diagGeo = new THREE.BoxGeometry(0.12, 0.16, diagLen);
+    const diag1 = new THREE.Mesh(diagGeo, railMat);
+    diag1.position.set(0, 0.145, 0);
+    diag1.rotation.y = angle;
+    const diag2 = new THREE.Mesh(diagGeo, railMat);
+    diag2.position.set(0, 0.145, 0);
+    diag2.rotation.y = -angle;
+    // Grounded concrete crossover apron pad sitting flush on viaduct slab
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(TRACK_OFFSET * 2 + 1.8, 0.09, spanLen + 1.2), sleeperMat);
+    pad.position.set(0, 0.045, 0);
+    xOver.add(pad, diag1, diag2);
     group.add(xOver);
   };
   addTerminusCrossover(stationDistances[0] + 74);
   addTerminusCrossover(stationDistances[stationDistances.length - 1] - 74);
 
-  // Block Signal Masts placed outside station zones along viaduct rim
+  // Dual-direction Block Signal Masts placed outside station zones on both outer viaduct rims
   const signals: SignalLightRef[] = [];
   const mastMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.45 });
   const housingMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 });
@@ -388,36 +404,44 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
   const housingGeo = new THREE.BoxGeometry(0.42, 1.12, 0.34);
   const bulbGeo = new THREE.CircleGeometry(0.12, 12);
 
-  for (let s = 180; s < totalLength - 180; s += 240) {
+  for (let s = 180; s < totalLength - 180; s += 260) {
     if (isInsideStation(s)) continue;
     const u = s / totalLength;
     centerCurve.getPointAt(u, pos);
     centerCurve.getTangentAt(u, tan).normalize();
     right.crossVectors(tan, up).normalize();
 
-    const sigGroup = new THREE.Group();
-    sigGroup.position.set(pos.x + right.x * 4.72, pos.y + 0.3, pos.z + right.z * 4.72);
-    sigGroup.lookAt(sigGroup.position.clone().sub(tan));
+    (['A', 'B'] as const).forEach((side) => {
+      const signX = side === 'A' ? 1 : -1;
+      const sigGroup = new THREE.Group();
+      sigGroup.position.set(pos.x + right.x * signX * 4.68, pos.y + 0.3, pos.z + right.z * signX * 4.68);
+      // Track A signals face oncoming forward trains (-tan); Track B signals face reverse trains (+tan)
+      sigGroup.lookAt(
+        side === 'A'
+          ? sigGroup.position.clone().sub(tan)
+          : sigGroup.position.clone().add(tan),
+      );
 
-    const mast = new THREE.Mesh(mastGeo, mastMat);
-    mast.position.y = 2.1;
-    const housing = new THREE.Mesh(housingGeo, housingMat);
-    housing.position.y = 3.85;
+      const mast = new THREE.Mesh(mastGeo, mastMat);
+      mast.position.y = 2.1;
+      const housing = new THREE.Mesh(housingGeo, housingMat);
+      housing.position.y = 3.85;
 
-    const redMat = new THREE.MeshBasicMaterial({ color: 0x2a0808 });
-    const yellowMat = new THREE.MeshBasicMaterial({ color: 0x2b2005 });
-    const greenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+      const redMat = new THREE.MeshBasicMaterial({ color: 0x2a0808 });
+      const yellowMat = new THREE.MeshBasicMaterial({ color: 0x2b2005 });
+      const greenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
 
-    const rBulb = new THREE.Mesh(bulbGeo, redMat);
-    rBulb.position.set(0, 4.18, 0.18);
-    const yBulb = new THREE.Mesh(bulbGeo, yellowMat);
-    yBulb.position.set(0, 3.85, 0.18);
-    const gBulb = new THREE.Mesh(bulbGeo, greenMat);
-    gBulb.position.set(0, 3.52, 0.18);
+      const rBulb = new THREE.Mesh(bulbGeo, redMat);
+      rBulb.position.set(0, 4.18, 0.18);
+      const yBulb = new THREE.Mesh(bulbGeo, yellowMat);
+      yBulb.position.set(0, 3.85, 0.18);
+      const gBulb = new THREE.Mesh(bulbGeo, greenMat);
+      gBulb.position.set(0, 3.52, 0.18);
 
-    sigGroup.add(mast, housing, rBulb, yBulb, gBulb);
-    group.add(sigGroup);
-    signals.push({ s, greenMat, yellowMat, redMat });
+      sigGroup.add(mast, housing, rBulb, yBulb, gBulb);
+      group.add(sigGroup);
+      signals.push({ s, side, greenMat, yellowMat, redMat });
+    });
   }
 
   const getPointAndFrame = (
@@ -438,6 +462,9 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     outPos.y += 0.22;
   };
 
+  const _tan0 = new THREE.Vector3();
+  const _tan1 = new THREE.Vector3();
+
   const getSpeedLimitAt = (s: number): number => {
     let idx = 0;
     for (let i = 0; i < stationDistances.length - 1; i++) {
@@ -447,12 +474,14 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     const next = route.stations[Math.min(route.stations.length - 1, idx + 1)];
     let limit = Math.min(st.segmentSpeedLimit, next.segmentSpeedLimit);
 
-    const u = THREE.MathUtils.clamp(s / totalLength, 0.01, 0.99);
-    const t0 = centerCurve.getTangentAt(Math.max(0, u - 0.01));
-    const t1 = centerCurve.getTangentAt(Math.min(1, u + 0.01));
-    const turnAngle = t0.angleTo(t1);
-    if (turnAngle > 0.28) limit = Math.min(limit, 42);
-    else if (turnAngle > 0.16) limit = Math.min(limit, 55);
+    // Sample curvature using constant world meters (±14m) regardless of route length
+    const du = Math.min(0.02, 14 / Math.max(100, totalLength));
+    const u = THREE.MathUtils.clamp(s / totalLength, du, 1 - du);
+    centerCurve.getTangentAt(u - du, _tan0);
+    centerCurve.getTangentAt(u + du, _tan1);
+    const turnAngle = _tan0.angleTo(_tan1);
+    if (turnAngle > 0.24) limit = Math.min(limit, 44);
+    else if (turnAngle > 0.14) limit = Math.min(limit, 56);
 
     for (const sd of stationDistances) {
       if (Math.abs(s - sd) < 62) limit = Math.min(limit, 40);
@@ -462,27 +491,43 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
 
   const getGradientAt = (s: number): number => {
     const u = THREE.MathUtils.clamp(s / totalLength, 0.005, 0.995);
-    const tanG = centerCurve.getTangentAt(u);
-    return tanG.y * 100;
+    centerCurve.getTangentAt(u, _tan0);
+    return _tan0.y * 100;
   };
 
-  const updateSignals = (trainS: number, direction: 'forward' | 'reverse'): SignalAspect => {
+  const updateSignals = (
+    trainS: number,
+    direction: 'forward' | 'reverse',
+    trackLine: 'A' | 'B' = 'A',
+    aiS?: number,
+    aiTrackLine?: 'A' | 'B',
+  ): SignalAspect => {
     let aheadAspect: SignalAspect = 'green';
     let minAhead = Infinity;
     for (const sig of signals) {
-      const dist = direction === 'forward' ? sig.s - trainS : trainS - sig.s;
+      const occS = sig.side === trackLine ? trainS : aiTrackLine === sig.side ? aiS : undefined;
       let aspect: SignalAspect = 'green';
-      if (dist < 0 && dist > -80) aspect = 'red';
-      else if (dist > 0 && dist < 110) aspect = 'yellow';
+      if (occS !== undefined) {
+        const forwardSign = sig.side === 'A' ? 1 : -1;
+        const distFromOcc = (sig.s - occS) * forwardSign;
+        if (distFromOcc < 0 && distFromOcc > -95) aspect = 'red';
+        else if (distFromOcc > 0 && distFromOcc < 120) aspect = 'yellow';
+      }
       for (const sd of stationDistances) {
-        if (Math.abs(sig.s - sd) < 95 && Math.abs(trainS - sd) < 180) aspect = 'yellow';
+        if (Math.abs(sig.s - sd) < 95 && Math.abs(trainS - sd) < 180 && sig.side === trackLine) {
+          aspect = 'yellow';
+        }
       }
       sig.redMat.color.setHex(aspect === 'red' ? 0xef4444 : 0x2a0808);
       sig.yellowMat.color.setHex(aspect === 'yellow' ? 0xf59e0b : 0x2b2005);
       sig.greenMat.color.setHex(aspect === 'green' ? 0x22c55e : 0x062614);
-      if (dist > 0 && dist < minAhead) {
-        minAhead = dist;
-        aheadAspect = aspect;
+
+      if (sig.side === trackLine) {
+        const dist = direction === 'forward' ? sig.s - trainS : trainS - sig.s;
+        if (dist > 0 && dist < minAhead) {
+          minAhead = dist;
+          aheadAspect = aspect;
+        }
       }
     }
     return aheadAspect;
