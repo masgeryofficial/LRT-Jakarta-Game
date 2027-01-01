@@ -79,6 +79,7 @@ export class LrtSimulatorEngine {
   private aiDwellTimer = 0;
   private aiDoorProgress = 0;
   private aiPidsTimer = 0;
+  private aiSpawnDelayTimer = 0;
 
   private config: SessionConfig;
   private graphicsQuality: GraphicsQuality = 'medium';
@@ -437,6 +438,7 @@ export class LrtSimulatorEngine {
     this.aiDwellTimer = 0;
     this.aiDoorProgress = 0;
     this.aiPidsTimer = 0;
+    this.aiSpawnDelayTimer = 0;
     this.aiLastSpeedMs = 12.5;
 
     // Position player train centered symmetrically at selected start station
@@ -832,10 +834,13 @@ export class LrtSimulatorEngine {
     this.closeAllAiDoors();
     const newDirSign = this.direction === 'forward' ? 1 : -1;
     const relAfterRev = (this.aiS - this.s) * newDirSign;
-    if (relAfterRev < -160) {
-      // Queue next alternating LRT train ahead along the reversed view so it arrives promptly from the right side!
-      this.switchToNextAiTrain(310);
+    if (relAfterRev < -140) {
+      // Wait naturally before next alternating LRT glides into view from far down the opposite track (no instant pop!)
+      this.aiSpawnDelayTimer = 7.5;
+      this.aiPool.forEach((entry) => entry.train.cars.forEach((c) => { c.visible = false; }));
+      this.aiTrainLight.intensity = 0;
     } else {
+      this.aiSpawnDelayTimer = 0;
       this.aiTargetStationIdx = this.pickNextAiStationIdx(this.aiS, this.aiDir, -1);
     }
 
@@ -1547,7 +1552,7 @@ export class LrtSimulatorEngine {
       this.s,
       this.direction,
       this.trackLine,
-      this.aiS,
+      this.aiSpawnDelayTimer > 0 ? undefined : this.aiS,
       aiTrackLineNow,
       this.aiDir,
     );
@@ -1608,19 +1613,19 @@ export class LrtSimulatorEngine {
     // Update companion AI LRT train running on the LEFT parallel track!
     this.stepAiTrain(dt, nightFactor, rainFactor, false);
 
-    // Bright train headlamps, rear red taillight, cab dome light, and passenger interior lights
-    const beamOn = this.lightsOn ? Math.max(nightFactor * 165 + 18, rainFactor * 75) : 0;
+    // Balanced soft neutral-white night headlamps (crisp concrete/rail detail, zero blinding glare!)
+    const beamOn = this.lightsOn ? Math.max(nightFactor * 48 + 6, rainFactor * 26) : 0;
     if (this.train.headlightSpotLeft) this.train.headlightSpotLeft.intensity = beamOn;
     if (this.train.headlightSpotRight) this.train.headlightSpotRight.intensity = beamOn;
-    if (this.train.tailLight) this.train.tailLight.intensity = this.lightsOn ? 1.8 + nightFactor * 4.5 : 0;
-    this.train.headlightsFront.emissiveIntensity = this.lightsOn ? 2.8 + nightFactor * 1.4 : 0.15;
-    this.train.headlightsRear.emissiveIntensity = this.lightsOn ? 2.4 + nightFactor * 1.2 : 0.15;
-    if (this.train.cabLight) this.train.cabLight.intensity = this.cabLightOn ? 1.15 + nightFactor * 2.2 : 0.15;
-    const intPointPower = 1.2 + nightFactor * 2.4;
+    if (this.train.tailLight) this.train.tailLight.intensity = this.lightsOn ? 1.5 + nightFactor * 2.8 : 0;
+    this.train.headlightsFront.emissiveIntensity = this.lightsOn ? 1.95 + nightFactor * 0.65 : 0.15;
+    this.train.headlightsRear.emissiveIntensity = this.lightsOn ? 1.85 + nightFactor * 0.55 : 0.15;
+    if (this.train.cabLight) this.train.cabLight.intensity = this.cabLightOn ? 0.95 + nightFactor * 1.1 : 0.15;
+    const intPointPower = 1.1 + nightFactor * 1.9;
     this.train.interiorPointLights.forEach((pLight) => {
       pLight.intensity = intPointPower;
     });
-    this.train.interiorLights.emissiveIntensity = 0.85 + nightFactor * 1.65;
+    this.train.interiorLights.emissiveIntensity = 0.85 + nightFactor * 1.35;
 
     // Step MissionStateEngine (Challenge countdown & dynamic objectives, Career 6-Stage Tutorial, Training checks)
     const offsetActiveNow =
@@ -1887,6 +1892,19 @@ export class LrtSimulatorEngine {
     // Realistic dual-track operation: AI ALWAYS runs in the opposite direction on the opposite parallel track
     this.aiDir = this.direction === 'forward' ? 'reverse' : 'forward';
     this.aiMode = 'oncoming';
+
+    // Natural headway delay after reversing so oncoming train glides in later instead of popping immediately
+    if (this.aiSpawnDelayTimer > 0 && !isMenuPreview) {
+      this.aiSpawnDelayTimer -= dt;
+      this.aiTrainLight.intensity = 0;
+      this.aiDistanceToPlayer = 999;
+      if (this.aiSpawnDelayTimer <= 0) {
+        this.aiSpawnDelayTimer = 0;
+        this.switchToNextAiTrain(640);
+      } else {
+        return;
+      }
+    }
     const aiDirSign = this.aiDir === 'forward' ? 1 : -1;
     const aiTrackLine: 'A' | 'B' = this.trackLine === 'A' ? 'B' : 'A';
     const trackLimitMs = this.track.getSpeedLimitAt(this.aiS) / 3.6;
@@ -1986,10 +2004,10 @@ export class LrtSimulatorEngine {
       d.right.position.z = d.baseRightZ + aiSlide;
     });
 
-    // Bright exterior headlamps/taillights & glowing passenger interior strips (clearly visible day & night!)
-    active.train.headlightsFront.emissiveIntensity = 2.8 + nightFactor * 1.6 + rainFactor * 0.6;
-    active.train.headlightsRear.emissiveIntensity = 2.2 + nightFactor * 1.2;
-    active.train.interiorLights.emissiveIntensity = 0.95 + nightFactor * 1.85;
+    // Soft neutral-white exterior headlamps/taillights & clear interior strips (balanced night visibility, zero glare!)
+    active.train.headlightsFront.emissiveIntensity = 2.05 + nightFactor * 0.65 + rainFactor * 0.35;
+    active.train.headlightsRear.emissiveIntensity = 1.85 + nightFactor * 0.55;
+    active.train.interiorLights.emissiveIntensity = 0.9 + nightFactor * 1.4;
 
     this.placeAiTrainCars();
 
