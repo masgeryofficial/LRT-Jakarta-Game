@@ -31,12 +31,17 @@ interface StationHuman {
   bagHex: number;
   boardingProgress: number;
   talkPartnerYaw?: number;
+  // Precomputed spline frame for stationary poses (eliminates per-frame CatmullRom lookups!)
+  cachedPos?: THREE.Vector3;
+  cachedTan?: THREE.Vector3;
+  cachedRight?: THREE.Vector3;
 }
 
 export interface BuiltStationHumans {
   group: THREE.Group;
   update: (
     dt: number,
+    trainS: number,
     activeStationIdx: number,
     doorsOpen: boolean,
     platformSide: -1 | 1,
@@ -72,6 +77,8 @@ interface CarriageRider {
   swayX: number;
 }
 
+export type CarriageUpdateMode = 'hidden' | 'throttled' | 'full';
+
 export interface BuiltCarriagePassengers {
   groups: THREE.Group[]; // One group parented inside each train car
   update: (
@@ -82,6 +89,7 @@ export interface BuiltCarriagePassengers {
     platformSide: -1 | 1,
     rushFactor: number,
     densityScale: number,
+    mode?: CarriageUpdateMode,
   ) => void;
   dispose: () => void;
 }
@@ -217,43 +225,43 @@ interface HumanPartPool {
 function createHumanPool(count: number): HumanPartPool {
   const faceTex = createHumanFaceTexture();
 
-  // Head rotated so face UV center points strictly along local +Z
-  const headGeo = new THREE.SphereGeometry(0.108, 14, 12);
+  // Head rotated so face UV center points strictly along local +Z (balanced segments for Android!)
+  const headGeo = new THREE.SphereGeometry(0.108, 10, 8);
   headGeo.rotateY(-Math.PI / 2);
   headGeo.scale(0.91, 1.07, 0.96);
 
-  const neckGeo = new THREE.CylinderGeometry(0.044, 0.052, 0.088, 10);
+  const neckGeo = new THREE.CylinderGeometry(0.044, 0.052, 0.088, 6);
 
   // Short hair / cap dome
-  const hairShortGeo = new THREE.SphereGeometry(0.118, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58);
+  const hairShortGeo = new THREE.SphereGeometry(0.118, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.58);
   hairShortGeo.scale(0.94, 1.05, 1.02);
 
   // Long hair flowing cleanly behind head & shoulders for women
-  const hairLongGeo = new THREE.CylinderGeometry(0.095, 0.118, 0.30, 10);
+  const hairLongGeo = new THREE.CylinderGeometry(0.095, 0.118, 0.30, 8);
   hairLongGeo.scale(1.05, 1.0, 0.56);
 
   // Layered modern Indonesian hijab drape covering head & upper shoulders gracefully
-  const hijabDrapeGeo = new THREE.CylinderGeometry(0.112, 0.195, 0.30, 12);
+  const hijabDrapeGeo = new THREE.CylinderGeometry(0.112, 0.195, 0.30, 8);
   hijabDrapeGeo.scale(1.02, 1.0, 0.84);
 
   // Distinct MALE vs FEMALE torso silhouettes
-  const maleTorsoGeo = new THREE.CylinderGeometry(0.198, 0.155, 0.47, 12);
-  maleTorsoGeo.scale(1.08, 1.0, 0.68); // Broad squared shoulders
+  const maleTorsoGeo = new THREE.CylinderGeometry(0.198, 0.155, 0.47, 8);
+  maleTorsoGeo.scale(1.08, 1.0, 0.68);
 
-  const femaleTorsoGeo = new THREE.CylinderGeometry(0.158, 0.132, 0.44, 12);
-  femaleTorsoGeo.scale(1.04, 1.0, 0.72); // Softer narrower shoulders & contoured waist
+  const femaleTorsoGeo = new THREE.CylinderGeometry(0.158, 0.132, 0.44, 8);
+  femaleTorsoGeo.scale(1.04, 1.0, 0.72);
 
-  const pelvisGeo = new THREE.CylinderGeometry(0.148, 0.142, 0.14, 10);
+  const pelvisGeo = new THREE.CylinderGeometry(0.148, 0.142, 0.14, 8);
   pelvisGeo.scale(1.08, 1.0, 0.74);
 
   // Flowing skirt/gamis silhouette for women wearing skirts
-  const skirtGeo = new THREE.CylinderGeometry(0.145, 0.22, 0.48, 12);
+  const skirtGeo = new THREE.CylinderGeometry(0.145, 0.22, 0.48, 8);
   skirtGeo.scale(1.06, 1.0, 0.82);
 
-  const armGeo = new THREE.CapsuleGeometry(0.041, 0.36, 6, 10);
+  const armGeo = new THREE.CapsuleGeometry(0.041, 0.36, 4, 6);
   armGeo.translate(0, -0.21, 0);
-  const handGeo = new THREE.SphereGeometry(0.039, 8, 8);
-  const legGeo = new THREE.CapsuleGeometry(0.053, 0.56, 6, 10);
+  const handGeo = new THREE.SphereGeometry(0.039, 6, 5);
+  const legGeo = new THREE.CapsuleGeometry(0.053, 0.56, 4, 6);
   legGeo.translate(0, -0.33, 0);
   const shoeGeo = new THREE.BoxGeometry(0.105, 0.068, 0.215);
   const bagGeo = new THREE.BoxGeometry(0.22, 0.30, 0.115);
@@ -751,18 +759,45 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
     }
   });
 
+  // Precompute static spline frames for non-strolling agents so zero spline lookups happen per frame
+  people.forEach((p) => {
+    if (p.pose === 'sit' || p.pose === 'talk' || p.pose === 'phone' || p.pose === 'wait_psd') {
+      const sAgent = track.stationDistances[p.stationIdx] + p.baseZ;
+      const uAgent = THREE.MathUtils.clamp(sAgent / track.totalLength, 0.0005, 0.9995);
+      const cp = new THREE.Vector3();
+      const ct = new THREE.Vector3();
+      track.centerCurve.getPointAt(uAgent, cp);
+      track.centerCurve.getTangentAt(uAgent, ct);
+      ct.y = 0;
+      ct.normalize();
+      const cr = new THREE.Vector3().crossVectors(ct, up).normalize();
+      p.cachedPos = cp;
+      p.cachedTan = ct;
+      p.cachedRight = cr;
+    }
+  });
+
   const pool = createHumanPool(people.length);
   people.forEach((p, i) => applyIdentityColors(pool, i, p));
   flushInstanceColors(pool);
   pool.all.forEach((im) => group.add(im));
 
+  const STATION_ACTIVE_RADIUS = 340; // Full crowd within 340m of train; distant stations parked cleanly
+  const stationRange = route.stations.map((_, sIdx) => ({
+    start: sIdx * 42,
+    end: (sIdx + 1) * 42,
+  }));
+  const stationActive = new Array<boolean>(route.stations.length).fill(true);
+
   const dummy = new THREE.Object3D();
   const basePos = new THREE.Vector3();
   const curveTan = new THREE.Vector3();
   const curveRight = new THREE.Vector3();
+  let firstFrame = true;
 
   const update = (
     dt: number,
+    trainS: number,
     activeStationIdx: number,
     doorsOpen: boolean,
     platformSide: -1 | 1,
@@ -770,127 +805,150 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
     densityScale: number,
   ) => {
     const visibleRatio = THREE.MathUtils.clamp((0.48 + rushFactor * 0.52) * densityScale, 0.25, 1.0);
+    let anyDirty = false;
 
-    for (let i = 0; i < people.length; i++) {
-      const p = people[i];
-      const keepVisible =
-        p.role === 'staff' ||
-        p.role === 'security' ||
-        p.pose === 'talk' ||
-        p.pose === 'boarder' ||
-        p.pose === 'alighter' ||
-        (i % 10) / 10 < visibleRatio;
+    for (let sIdx = 0; sIdx < route.stations.length; sIdx++) {
+      const dist = Math.abs(track.stationDistances[sIdx] - trainS);
+      const isNear = dist <= STATION_ACTIVE_RADIUS || sIdx === activeStationIdx;
+      const { start, end } = stationRange[sIdx];
 
-      if (!keepVisible) {
-        hideInstance(pool, i, dummy);
+      if (!isNear) {
+        if (stationActive[sIdx] || firstFrame) {
+          stationActive[sIdx] = false;
+          for (let i = start; i < end; i++) {
+            hideInstance(pool, i, dummy);
+          }
+          anyDirty = true;
+        }
         continue;
       }
 
-      const isActivePlatform = activeStationIdx === p.stationIdx && p.side === platformSide;
-      const boardingNow = isActivePlatform && doorsOpen;
+      stationActive[sIdx] = true;
+      anyDirty = true;
 
-      // Alighters only appear when doors are actively open on this platform!
-      if (p.pose === 'alighter') {
-        if (!boardingNow) {
-          p.boardingProgress = 0;
+      for (let i = start; i < end; i++) {
+        const p = people[i];
+        const keepVisible =
+          p.role === 'staff' ||
+          p.role === 'security' ||
+          p.pose === 'talk' ||
+          p.pose === 'boarder' ||
+          p.pose === 'alighter' ||
+          (i % 10) / 10 < visibleRatio;
+
+        if (!keepVisible) {
           hideInstance(pool, i, dummy);
           continue;
         }
-        p.boardingProgress = (p.boardingProgress + dt * 0.28) % 1;
-      } else if (p.pose === 'boarder') {
-        if (boardingNow) {
-          p.boardingProgress = (p.boardingProgress + dt * 0.26) % 1;
-        } else {
-          p.boardingProgress = THREE.MathUtils.damp(p.boardingProgress, 0, 2.5, dt);
+
+        const isActivePlatform = activeStationIdx === p.stationIdx && p.side === platformSide;
+        const boardingNow = isActivePlatform && doorsOpen;
+
+        if (p.pose === 'alighter') {
+          if (!boardingNow) {
+            p.boardingProgress = 0;
+            hideInstance(pool, i, dummy);
+            continue;
+          }
+          p.boardingProgress = (p.boardingProgress + dt * 0.28) % 1;
+        } else if (p.pose === 'boarder') {
+          if (boardingNow) {
+            p.boardingProgress = (p.boardingProgress + dt * 0.26) % 1;
+          } else {
+            p.boardingProgress = THREE.MathUtils.damp(p.boardingProgress, 0, 2.5, dt);
+          }
         }
+
+        p.phase += dt * (p.pose === 'talk' ? 1.8 : p.walkSpeed * 2.1 + 0.5);
+        const isStriding =
+          p.pose === 'walk' ||
+          p.pose === 'street' ||
+          (boardingNow && (p.pose === 'boarder' || p.pose === 'alighter'));
+        const walkSwing = isStriding ? Math.sin(p.phase * (boardingNow ? 2.1 : 1.0)) * 0.42 : 0;
+        const idleBreath = Math.sin(p.phase * 0.9) * 0.013;
+
+        let latX = p.baseX;
+        let arcZ = p.baseZ;
+        if (p.pose === 'street') {
+          arcZ += Math.sin(p.phase * 0.14) * 32;
+        } else if (p.pose === 'walk') {
+          arcZ += Math.sin(p.phase * 0.2) * 3.8;
+        } else if (p.pose === 'boarder' && boardingNow) {
+          latX = p.side * THREE.MathUtils.lerp(5.85, 3.85, p.boardingProgress);
+          arcZ = THREE.MathUtils.lerp(p.baseZ, p.targetDoorZ, p.boardingProgress);
+        } else if (p.pose === 'alighter') {
+          latX = p.side * THREE.MathUtils.lerp(3.85, 7.65, p.boardingProgress);
+          arcZ = p.targetDoorZ + (p.boardingProgress * ((i % 2 === 0 ? 1 : -1) * 2.4));
+        } else if (p.pose === 'wait_psd' && boardingNow) {
+          latX = p.side * Math.max(4.85, Math.abs(p.baseX) - 0.35);
+        }
+
+        // Reuse precomputed spline frame for stationary people; lookup curve only for moving walkers
+        if (p.cachedPos && p.cachedTan && p.cachedRight) {
+          basePos.copy(p.cachedPos);
+          curveTan.copy(p.cachedTan);
+          curveRight.copy(p.cachedRight);
+        } else {
+          const sStation = track.stationDistances[p.stationIdx];
+          const uAgent = THREE.MathUtils.clamp((sStation + arcZ) / track.totalLength, 0.0005, 0.9995);
+          track.centerCurve.getPointAt(uAgent, basePos);
+          track.centerCurve.getTangentAt(uAgent, curveTan);
+          curveTan.y = 0;
+          curveTan.normalize();
+          curveRight.crossVectors(curveTan, up).normalize();
+        }
+
+        const isStreet = p.pose === 'street';
+        const footY = isStreet ? 0.36 : basePos.y + 1.2;
+        basePos.addScaledVector(curveRight, latX);
+
+        let headingYaw = 0;
+        if (p.pose === 'talk' && p.talkPartnerYaw !== undefined) {
+          headingYaw = Math.atan2(curveTan.x, curveTan.z) + p.talkPartnerYaw;
+        } else if (p.pose === 'alighter') {
+          headingYaw = Math.atan2(curveRight.x * p.side, curveRight.z * p.side);
+        } else if (p.pose === 'sit' || p.pose === 'wait_psd' || p.pose === 'boarder') {
+          headingYaw = Math.atan2(curveRight.x * -p.side, curveRight.z * -p.side);
+        } else if (p.pose === 'walk' || p.pose === 'street') {
+          headingYaw = Math.atan2(curveTan.x, curveTan.z) + (Math.cos(p.phase * 0.2) < 0 ? Math.PI : 0);
+        } else {
+          headingYaw = Math.atan2(curveRight.x * -p.side, curveRight.z * -p.side);
+        }
+
+        const armLRx = p.pose === 'talk' ? -0.34 + Math.sin(p.phase * 1.8) * 0.22 : -walkSwing * 0.85;
+        const armRRx =
+          p.pose === 'phone' ? -0.98 :
+          p.pose === 'talk' ? -0.42 + Math.cos(p.phase * 1.5) * 0.26 : walkSwing;
+
+        poseHumanAt(pool, i, dummy, {
+          x: basePos.x,
+          footY,
+          z: basePos.z,
+          yaw: headingYaw,
+          scale: p.heightScale,
+          gender: p.gender,
+          hasHijab: p.hasHijab,
+          hasLongHair: p.hasLongHair,
+          hasSkirt: p.hasSkirt,
+          hasBag: p.hasBag,
+          seated: p.pose === 'sit',
+          walkSwing,
+          breath: idleBreath,
+          headPitch: p.pose === 'phone' ? 0.26 : p.pose === 'talk' ? Math.sin(p.phase * 1.4) * 0.08 : 0,
+          headYawOffset: p.pose === 'talk' ? Math.sin(p.phase * 0.6) * 0.14 : 0,
+          armLRx,
+          armRRx,
+          showPhone: p.pose === 'phone',
+        });
       }
-
-      p.phase += dt * (p.pose === 'talk' ? 1.8 : p.walkSpeed * 2.1 + 0.5);
-      const isStriding =
-        p.pose === 'walk' ||
-        p.pose === 'street' ||
-        (boardingNow && (p.pose === 'boarder' || p.pose === 'alighter'));
-      const walkSwing = isStriding ? Math.sin(p.phase * (boardingNow ? 2.1 : 1.0)) * 0.42 : 0;
-      const idleBreath = Math.sin(p.phase * 0.9) * 0.013;
-
-      let latX = p.baseX;
-      let arcZ = p.baseZ;
-      if (p.pose === 'street') {
-        arcZ += Math.sin(p.phase * 0.14) * 32;
-      } else if (p.pose === 'walk') {
-        arcZ += Math.sin(p.phase * 0.2) * 3.8;
-      } else if (p.pose === 'boarder' && boardingNow) {
-        // Walk from curved platform straight through aligned PSD doorway into train threshold!
-        latX = p.side * THREE.MathUtils.lerp(5.85, 3.85, p.boardingProgress);
-        arcZ = THREE.MathUtils.lerp(p.baseZ, p.targetDoorZ, p.boardingProgress);
-      } else if (p.pose === 'alighter') {
-        // Walk outward from train threshold through aligned PSD onto curved platform!
-        latX = p.side * THREE.MathUtils.lerp(3.85, 7.65, p.boardingProgress);
-        arcZ = p.targetDoorZ + (p.boardingProgress * ((i % 2 === 0 ? 1 : -1) * 2.4));
-      } else if (p.pose === 'wait_psd' && boardingNow) {
-        // Waiting commuters step slightly closer when doors open
-        latX = p.side * Math.max(4.85, Math.abs(p.baseX) - 0.35);
-      }
-
-      // Per-agent spline lookup so every human follows curved stations smoothly
-      const sStation = track.stationDistances[p.stationIdx];
-      const sAgent = sStation + arcZ;
-      const uAgent = THREE.MathUtils.clamp(sAgent / track.totalLength, 0.0005, 0.9995);
-      track.centerCurve.getPointAt(uAgent, basePos);
-      track.centerCurve.getTangentAt(uAgent, curveTan);
-      curveTan.y = 0;
-      curveTan.normalize();
-      curveRight.crossVectors(curveTan, up).normalize();
-
-      const isStreet = p.pose === 'street';
-      const footY = isStreet ? 0.36 : basePos.y + 1.2;
-      basePos.addScaledVector(curveRight, latX);
-
-      let headingYaw = 0;
-      if (p.pose === 'talk' && p.talkPartnerYaw !== undefined) {
-        headingYaw = Math.atan2(curveTan.x, curveTan.z) + p.talkPartnerYaw;
-      } else if (p.pose === 'alighter') {
-        // Face outward onto platform away from train
-        headingYaw = Math.atan2(curveRight.x * p.side, curveRight.z * p.side);
-      } else if (p.pose === 'sit' || p.pose === 'wait_psd' || p.pose === 'boarder') {
-        // Face inward toward train/PSD doors
-        headingYaw = Math.atan2(curveRight.x * -p.side, curveRight.z * -p.side);
-      } else if (p.pose === 'walk' || p.pose === 'street') {
-        headingYaw = Math.atan2(curveTan.x, curveTan.z) + (Math.cos(p.phase * 0.2) < 0 ? Math.PI : 0);
-      } else {
-        headingYaw = Math.atan2(curveRight.x * -p.side, curveRight.z * -p.side);
-      }
-
-      const armLRx = p.pose === 'talk' ? -0.34 + Math.sin(p.phase * 1.8) * 0.22 : -walkSwing * 0.85;
-      const armRRx =
-        p.pose === 'phone' ? -0.98 :
-        p.pose === 'talk' ? -0.42 + Math.cos(p.phase * 1.5) * 0.26 : walkSwing;
-
-      poseHumanAt(pool, i, dummy, {
-        x: basePos.x,
-        footY,
-        z: basePos.z,
-        yaw: headingYaw,
-        scale: p.heightScale,
-        gender: p.gender,
-        hasHijab: p.hasHijab,
-        hasLongHair: p.hasLongHair,
-        hasSkirt: p.hasSkirt,
-        hasBag: p.hasBag,
-        seated: p.pose === 'sit',
-        walkSwing,
-        breath: idleBreath,
-        headPitch: p.pose === 'phone' ? 0.26 : p.pose === 'talk' ? Math.sin(p.phase * 1.4) * 0.08 : 0,
-        headYawOffset: p.pose === 'talk' ? Math.sin(p.phase * 0.6) * 0.14 : 0,
-        armLRx,
-        armRRx,
-        showPhone: p.pose === 'phone',
-      });
     }
 
-    pool.all.forEach((im) => {
-      im.instanceMatrix.needsUpdate = true;
-    });
+    firstFrame = false;
+    if (anyDirty) {
+      pool.all.forEach((im) => {
+        im.instanceMatrix.needsUpdate = true;
+      });
+    }
   };
 
   return {
@@ -1044,6 +1102,8 @@ export function buildCarriagePassengers(trainId: TrainId, carCount: number): Bui
   }
 
   const dummy = new THREE.Object3D();
+  let initialized = false;
+  let throttleAccum = 0;
 
   const update = (
     dt: number,
@@ -1053,7 +1113,20 @@ export function buildCarriagePassengers(trainId: TrainId, carCount: number): Bui
     platformSide: -1 | 1,
     rushFactor: number,
     densityScale: number,
+    mode: CarriageUpdateMode = 'full',
   ) => {
+    // Skip redundant per-frame matrix updates when inside driver cab facing away from passengers!
+    if (initialized && mode === 'hidden') return;
+    if (initialized && mode === 'throttled') {
+      throttleAccum += dt;
+      if (throttleAccum < 0.07) return;
+      dt = throttleAccum;
+      throttleAccum = 0;
+    } else {
+      throttleAccum = 0;
+    }
+    initialized = true;
+
     const visibleRatio = THREE.MathUtils.clamp((0.46 + rushFactor * 0.54) * densityScale, 0.30, 1.0);
     // Physical passenger inertia sway reacting to acceleration, braking, and curve sway
     const targetPitch = THREE.MathUtils.clamp(-accelMs2 * 0.048, -0.09, 0.09);

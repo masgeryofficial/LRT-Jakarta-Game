@@ -805,8 +805,8 @@ export class LrtSimulatorEngine {
       this.stations.setNightFactor(nightFactor);
       const menuPreset = GRAPHICS_PRESETS[this.graphicsQuality];
       this.city.updateTraffic(dt, 0.65, nightFactor, rainFactor, menuPreset.trafficDensity);
-      this.stationHumans.update(dt, -1, false, 1, 0.65, menuPreset.npcDensity);
-      this.carriagePassengers?.update(dt, 0, Math.sin(this.suspPhase * 0.85) * 0.008, 0, -1, 0.65, menuPreset.npcDensity);
+      this.stationHumans.update(dt, this.s, -1, false, 1, 0.65, menuPreset.npcDensity);
+      this.carriagePassengers?.update(dt, 0, Math.sin(this.suspPhase * 0.85) * 0.008, 0, -1, 0.65, menuPreset.npcDensity, 'throttled');
       this.stepAiTrain(dt, nightFactor, rainFactor, true);
 
       // Orbit cinematic camera around front car on menu
@@ -1029,8 +1029,23 @@ export class LrtSimulatorEngine {
     this.city.setWetness(rainFactor);
     this.stations.setNightFactor(nightFactor);
     this.city.updateTraffic(dt, rush, nightFactor, rainFactor, preset.trafficDensity);
-    this.stationHumans.update(dt, stIdx, doorsOpenNow, humanPlatformSide, rush, preset.npcDensity);
-    this.carriagePassengers?.update(dt, accelMs2, lateralSway, this.doorProgress, -1, rush, preset.npcDensity);
+    this.stationHumans.update(dt, this.s, stIdx, doorsOpenNow, humanPlatformSide, rush, preset.npcDensity);
+    const carriageUpdateMode =
+      this.cameraMode === 'passenger' || this.cameraMode === 'interior' || this.doorProgress > 0.02
+        ? 'full'
+        : this.cameraMode === 'driver'
+          ? 'hidden'
+          : 'throttled';
+    this.carriagePassengers?.update(
+      dt,
+      accelMs2,
+      lateralSway,
+      this.doorProgress,
+      -1,
+      rush,
+      preset.npcDensity,
+      carriageUpdateMode,
+    );
 
     // Update companion AI LRT train running on the LEFT parallel track!
     this.stepAiTrain(dt, nightFactor, rainFactor, false);

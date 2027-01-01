@@ -43,6 +43,8 @@ export class LrtAudioEngine {
   private lastErrorReportedAt = 0;
   private ttsRateLimitedUntil = 0;
   private rateLimitNotified = false;
+  private cachedVoices: SpeechSynthesisVoice[] = [];
+  private voicesBound = false;
 
   // Multi-layer Passenger Crowd Ambience Bus
   private crowdGain: GainNode | null = null;
@@ -856,7 +858,7 @@ export class LrtAudioEngine {
         if (!this.rateLimitNotified) {
           this.rateLimitNotified = true;
           this.lastErrorReportedAt = Date.now();
-          this.onAnnouncementError?.(errMsg);
+          this.onAnnouncementError?.(`${errMsg} Suara wanita lokal diaktifkan sementara.`);
         }
         return null;
       }
@@ -874,12 +876,134 @@ export class LrtAudioEngine {
     return audioBuf;
   }
 
+  private ensureVoicesLoaded(): SpeechSynthesisVoice[] {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+    const load = () => {
+      try {
+        this.cachedVoices = window.speechSynthesis.getVoices();
+      } catch {
+        // Ignore
+      }
+    };
+    if (!this.voicesBound) {
+      this.voicesBound = true;
+      try {
+        window.speechSynthesis.addEventListener?.('voiceschanged', load);
+      } catch {
+        // Ignore older browsers
+      }
+    }
+    load();
+    return this.cachedVoices;
+  }
+
+  private pickIndonesianFemaleVoice(): { voice: SpeechSynthesisVoice | null; isNativeFemaleId: boolean } {
+    const voices = this.ensureVoicesLoaded();
+    if (voices.length === 0) return { voice: null, isNativeFemaleId: false };
+
+    const femaleHints = ['female', 'woman', 'damayanti', 'gadis', 'siti', 'putri', 'sarah', 'google bahasa indonesia', 'zira', 'samantha', 'victoria', 'aria'];
+    const maleHints = ['male', 'ardi', 'david', 'mark', 'daniel', 'alex'];
+
+    let best: SpeechSynthesisVoice | null = null;
+    let bestScore = -999;
+    let bestIsFemaleId = false;
+
+    for (const v of voices) {
+      const lang = v.lang.toLowerCase();
+      const name = v.name.toLowerCase();
+      let score = 0;
+      const isId = lang.startsWith('id') || name.includes('indonesia');
+      const isMs = lang.startsWith('ms') || name.includes('malay');
+      const hasFemale = femaleHints.some((h) => name.includes(h));
+      const hasMale = maleHints.some((h) => name.includes(h));
+
+      if (isId) score += 100;
+      else if (isMs) score += 35;
+      if (hasFemale) score += 45;
+      if (hasMale && !hasFemale) score -= 50;
+      if (name.includes('google') || name.includes('natural') || name.includes('neural')) score += 18;
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = v;
+        bestIsFemaleId = isId && (hasFemale || !hasMale);
+      }
+    }
+    return { voice: best, isNativeFemaleId: bestIsFemaleId };
+  }
+
+  private speakLocalFemaleFallback(text: string, mySeq: number): Promise<void> {
+    return new Promise((resolve) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window) || this.settings.muted) {
+        resolve();
+        return;
+      }
+      if (mySeq !== this.announcementSeq) {
+        resolve();
+        return;
+      }
+
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve();
+      };
+
+      // Safety guard prevents announcement queue stall if browser drops onend event
+      const maxWaitMs = Math.min(18000, Math.max(4000, text.length * 105));
+      const guardTimer = window.setTimeout(finish, maxWaitMs);
+
+      try {
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.resume?.();
+
+        const utter = new SpeechSynthesisUtterance(text);
+        const { voice, isNativeFemaleId } = this.pickIndonesianFemaleVoice();
+        if (voice) utter.voice = voice;
+        utter.lang = voice?.lang || 'id-ID';
+        utter.rate = 0.96;
+        utter.pitch = isNativeFemaleId ? 1.02 : 1.12;
+        utter.volume = THREE_CLAMP(this.settings.master * this.settings.announcements, 0, 1);
+
+        utter.onend = () => {
+          window.clearTimeout(guardTimer);
+          finish();
+        };
+        utter.onerror = () => {
+          window.clearTimeout(guardTimer);
+          finish();
+        };
+
+        // Brief tick after cancel() improves reliability on Chrome & Android WebView
+        window.setTimeout(() => {
+          if (mySeq !== this.announcementSeq || done) {
+            window.clearTimeout(guardTimer);
+            finish();
+            return;
+          }
+          try {
+            window.speechSynthesis.speak(utter);
+          } catch {
+            window.clearTimeout(guardTimer);
+            finish();
+          }
+        }, 45);
+      } catch {
+        window.clearTimeout(guardTimer);
+        finish();
+      }
+    });
+  }
+
   /**
    * Queue a natural Indonesian female PA announcement with LRT chime.
-   * Uses server-side Gemini 3.8 Flash Lite TTS — never robotic browser speechSynthesis!
+   * Priority 1: Server-side cached Gemini 3.8 Flash Lite TTS ('Kore', id-ID).
+   * Priority 2: Automatic Indonesian female local voice fallback when quota (429) or network is unavailable.
    */
   public playChimeAndAnnounce(text: string, opts?: { priority?: boolean; withChime?: boolean; style?: string }): void {
     this.unlock();
+    this.ensureVoicesLoaded();
     if (this.settings.muted || this.settings.announcements <= 0.01) return;
 
     const item: QueuedAnnouncement = {
@@ -898,6 +1022,13 @@ export class LrtAudioEngine {
           // Already ended
         }
         this.paCurrentSource = null;
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // Ignore
+        }
       }
       this.isSpeaking = false;
     } else {
@@ -919,13 +1050,13 @@ export class LrtAudioEngine {
     const mySeq = this.announcementSeq;
 
     try {
-      // Start fetching voice WAV in parallel with playing the LRT 3-tone chime!
+      // Start fetching server TTS WAV in parallel with playing the LRT 3-tone chime
       const voicePromise = this.fetchVoiceBuffer(next.text, next.style).catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : 'Suara pengumuman belum tersedia.';
+        const msg = err instanceof Error ? err.message : 'Suara pengumuman server belum tersedia.';
         const nowMs = Date.now();
-        if (this.onAnnouncementError && nowMs - this.lastErrorReportedAt > 18000) {
+        if (this.onAnnouncementError && nowMs - this.lastErrorReportedAt > 25000) {
           this.lastErrorReportedAt = nowMs;
-          this.onAnnouncementError(msg);
+          this.onAnnouncementError(`${msg} Menggunakan suara wanita lokal.`);
         }
         return null;
       });
@@ -940,7 +1071,9 @@ export class LrtAudioEngine {
       }
 
       const buf = await voicePromise;
-      if (buf && this.ctx && this.paBus && mySeq === this.announcementSeq && !this.settings.muted) {
+      if (mySeq !== this.announcementSeq || this.settings.muted) return;
+
+      if (buf && this.ctx && this.paBus) {
         await new Promise<void>((resolve) => {
           if (!this.ctx || !this.paBus) {
             resolve();
@@ -956,6 +1089,9 @@ export class LrtAudioEngine {
           };
           src.start();
         });
+      } else {
+        // Automatic Indonesian female local voice fallback when server TTS quota is exhausted or unavailable
+        await this.speakLocalFemaleFallback(next.text, mySeq);
       }
     } finally {
       this.isSpeaking = false;
@@ -974,6 +1110,13 @@ export class LrtAudioEngine {
     try {
       this.announcementSeq += 1;
       this.announcementQueue = [];
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // Ignore
+        }
+      }
       if (this.paCurrentSource) {
         try {
           this.paCurrentSource.stop();
