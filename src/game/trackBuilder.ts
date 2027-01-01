@@ -31,7 +31,7 @@ export interface BuiltTrack {
 }
 
 export const TRACK_OFFSET = 2.6; // 5.2m center-to-center track spacing (2.45m safe gap between wide trains!)
-export const STATION_ZONE_HALF_LEN = 59; // Matches 114m station platforms + buffer margin
+export const STATION_ZONE_HALF_LEN = 62; // Matches 114m curved station platforms + 10m segment margin
 
 /** Tapered precast T-shaped pier cap silhouette matching LRT Jabodebek real viaducts */
 function createTaperedPierCapGeometry(): THREE.ExtrudeGeometry {

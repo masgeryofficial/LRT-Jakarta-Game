@@ -42,20 +42,11 @@ export interface BuiltNpcSystem {
 export function buildNpcSystem(route: RouteDef, track: BuiltTrack): BuiltNpcSystem {
   const group = new THREE.Group();
   const agents: NpcAgent[] = [];
-  const stationBases: Array<{ pos: THREE.Vector3; tan: THREE.Vector3; right: THREE.Vector3 }> = [];
   const up = new THREE.Vector3(0, 1, 0);
 
   const roles: NpcRole[] = ['worker', 'worker', 'casual', 'casual', 'student', 'elder', 'child', 'staff', 'security'];
 
   route.stations.forEach((_, idx) => {
-    const s = track.stationDistances[idx];
-    const u = THREE.MathUtils.clamp(s / track.totalLength, 0.001, 0.999);
-    const pos = track.centerCurve.getPointAt(u);
-    const tan = track.centerCurve.getTangentAt(u);
-    tan.y = 0; // Match horizontally level stations!
-    tan.normalize();
-    const right = new THREE.Vector3().crossVectors(tan, up).normalize();
-    stationBases.push({ pos, tan, right });
 
     // 26 platform passengers/staff + 6 street sidewalk pedestrians per station
     for (let p = 0; p < 32; p++) {
@@ -72,31 +63,31 @@ export function buildNpcSystem(route: RouteDef, track: BuiltTrack): BuiltNpcSyst
 
       let pose: NpcPose = 'walk';
       let baseZ = -42 + Math.random() * 84;
-      let baseX = side * (5.4 + Math.random() * 1.9);
+      let baseX = side * (5.9 + Math.random() * 1.8); // Safe corridor ±5.90..±7.70m on curved platform
       let talkPartnerYaw: number | undefined;
 
       if (isStreet) {
         pose = 'street';
-        baseX = side * 15.2;
+        baseX = side * 15.6;
         baseZ = -38 + Math.random() * 76;
       } else if (p === 2 || p === 3 || p === 4) {
         pose = 'sit';
-        baseX = side * 7.6; // Seated right on platform benches (at 7.7m)
+        baseX = side * 8.05; // Seated directly on curved platform benches (at ±8.15m)
         baseZ = (p - 3) * 32;
       } else if (p === 5 || p === 6) {
         // Paired conversing commuters!
         pose = 'talk';
-        baseX = side * 6.5;
+        baseX = side * 6.95;
         baseZ = p === 5 ? 12.2 : 13.15;
         talkPartnerYaw = p === 5 ? 0 : Math.PI;
       } else if (p === 7 || p === 8) {
         pose = 'talk';
-        baseX = side * 6.6;
+        baseX = side * 6.95;
         baseZ = p === 7 ? -15.2 : -14.25;
         talkPartnerYaw = p === 7 ? 0 : Math.PI;
       } else if (p % 4 === 0) {
         pose = 'phone';
-        baseX = side * (5.2 + Math.random() * 1.2);
+        baseX = side * (5.9 + Math.random() * 1.2);
       }
 
       agents.push({
@@ -231,6 +222,8 @@ export function buildNpcSystem(route: RouteDef, track: BuiltTrack): BuiltNpcSyst
 
   const dummy = new THREE.Object3D();
   const basePos = new THREE.Vector3();
+  const curveTan = new THREE.Vector3();
+  const curveRight = new THREE.Vector3();
   const forward = new THREE.Vector3();
 
   const update = (
@@ -265,7 +258,7 @@ export function buildNpcSystem(route: RouteDef, track: BuiltTrack): BuiltNpcSyst
             ? Math.sin(ag.walkPhase * 0.2) * 3.8
             : 0;
 
-      // Natural boarding step toward PSD when train stops & opens doors!
+      // Natural boarding step toward PSD when train stops & opens doors (stays behind ±4.60m PSD!)
       const targetBoard =
         ag.pose !== 'street' &&
         ag.pose !== 'sit' &&
@@ -273,30 +266,36 @@ export function buildNpcSystem(route: RouteDef, track: BuiltTrack): BuiltNpcSyst
         ag.role !== 'staff' &&
         activeStationIdx === ag.stationIdx &&
         doorsOpen
-          ? -ag.side * 0.85
+          ? -ag.side * 1.05
           : 0;
       ag.boardingOffset = THREE.MathUtils.damp(ag.boardingOffset, targetBoard, 2.1, dt);
 
-      const base = stationBases[ag.stationIdx];
+      // Per-agent spline lookup so NPCs follow curved stations exactly without drifting toward tracks
+      const sStation = track.stationDistances[ag.stationIdx];
+      const sAgent = sStation + ag.baseZ + strollZ;
+      const uAgent = THREE.MathUtils.clamp(sAgent / track.totalLength, 0.0005, 0.9995);
+      track.centerCurve.getPointAt(uAgent, basePos);
+      track.centerCurve.getTangentAt(uAgent, curveTan);
+      curveTan.y = 0;
+      curveTan.normalize();
+      curveRight.crossVectors(curveTan, up).normalize();
+
       const isStreet = ag.pose === 'street';
-      const footY = isStreet ? 0.36 : base.pos.y + 1.2;
+      const footY = isStreet ? 0.36 : basePos.y + 1.2;
       const sc = ag.heightScale;
 
-      basePos
-        .copy(base.pos)
-        .addScaledVector(base.right, ag.baseX + ag.boardingOffset)
-        .addScaledVector(base.tan, ag.baseZ + strollZ);
+      basePos.addScaledVector(curveRight, ag.baseX + ag.boardingOffset);
       basePos.y = footY;
 
       let headingYaw = 0;
       if (ag.pose === 'talk' && ag.talkPartnerYaw !== undefined) {
-        headingYaw = Math.atan2(base.tan.x, base.tan.z) + ag.talkPartnerYaw;
+        headingYaw = Math.atan2(curveTan.x, curveTan.z) + ag.talkPartnerYaw;
       } else if (ag.pose === 'sit') {
-        headingYaw = Math.atan2(base.right.x * -ag.side, base.right.z * -ag.side);
+        headingYaw = Math.atan2(curveRight.x * -ag.side, curveRight.z * -ag.side);
       } else if (isMoving) {
-        headingYaw = Math.atan2(base.tan.x, base.tan.z) + (Math.cos(ag.walkPhase * 0.2) < 0 ? Math.PI : 0);
+        headingYaw = Math.atan2(curveTan.x, curveTan.z) + (Math.cos(ag.walkPhase * 0.2) < 0 ? Math.PI : 0);
       } else {
-        headingYaw = Math.atan2(base.right.x * -ag.side, base.right.z * -ag.side);
+        headingYaw = Math.atan2(curveRight.x * -ag.side, curveRight.z * -ag.side);
       }
 
       forward.set(Math.sin(headingYaw), 0, Math.cos(headingYaw));
