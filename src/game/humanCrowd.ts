@@ -1004,7 +1004,7 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
  * - Standing passengers stand in the aisle/vestibules holding overhead hanging straps
  *   with smooth inertia sway matching train acceleration, braking, and curves!
  */
-export function buildCarriagePassengers(trainId: TrainId, carCount: number): BuiltCarriagePassengers {
+export function buildCarriagePassengers(trainId: TrainId, carCount: number, occupancySeed = 0): BuiltCarriagePassengers {
   const spec = TRAIN_SPECS[trainId];
   const width = spec.carWidth;
   const length = spec.carLength;
@@ -1032,7 +1032,7 @@ export function buildCarriagePassengers(trainId: TrainId, carCount: number): Bui
 
         for (let s = 0; s < seatsInZone; s++) {
           const z = usableMin + (s / (seatsInZone - 1)) * span;
-          const seed = cIdx * 37 + zoneIdx * 17 + (side > 0 ? 13 : 0) + s * 5;
+          const seed = occupancySeed + cIdx * 37 + zoneIdx * 17 + (side > 0 ? 13 : 0) + s * 5;
           const gender: Gender = seed % 2 === 0 ? 'female' : 'male';
           const isFemale = gender === 'female';
           const role = roles[seed % roles.length];
@@ -1075,7 +1075,7 @@ export function buildCarriagePassengers(trainId: TrainId, carCount: number): Bui
     // 6 standing men & women per carriage cleanly in center aisle/vestibules (never clipping benches/doors!)
     const standingSlots = isFront || isRear ? 5 : 6;
     for (let st = 0; st < standingSlots; st++) {
-      const seed = cIdx * 53 + st * 11 + 7;
+      const seed = occupancySeed + cIdx * 53 + st * 11 + 7;
       const gender: Gender = seed % 2 === 1 ? 'female' : 'male';
       const isFemale = gender === 'female';
       const role = roles[seed % roles.length];

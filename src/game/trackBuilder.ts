@@ -66,6 +66,7 @@ export interface BuiltTrack {
     trackLine?: 'A' | 'B',
     aiS?: number,
     aiTrackLine?: 'A' | 'B',
+    aiDirection?: 'forward' | 'reverse',
   ) => SignalAspect;
   dispose: () => void;
 }
@@ -809,6 +810,7 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     trackLine: 'A' | 'B' = 'A',
     aiS?: number,
     aiTrackLine?: 'A' | 'B',
+    aiDirection?: 'forward' | 'reverse',
   ): SignalAspect => {
     let aheadAspect: SignalAspect = 'green';
     let minAhead = Infinity;
@@ -816,15 +818,24 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     const endLastS = stationDistances[stationDistances.length - 1];
 
     for (const sig of signals) {
-      const occS = sig.side === trackLine ? trainS : aiTrackLine === sig.side ? aiS : undefined;
+      const isPlayerSide = sig.side === trackLine;
+      const isAiSide = aiTrackLine === sig.side && aiS !== undefined;
+      const occS = isPlayerSide ? trainS : isAiSide ? aiS : undefined;
+      const occDir: 'forward' | 'reverse' = isPlayerSide
+        ? direction
+        : isAiSide
+          ? aiDirection ?? (direction === 'forward' ? 'reverse' : 'forward')
+          : sig.side === 'A'
+            ? 'forward'
+            : 'reverse';
       let aspect: SignalAspect = 'green';
 
       if (occS !== undefined) {
-        const forwardSign = sig.side === 'A' ? 1 : -1;
+        const forwardSign = occDir === 'forward' ? 1 : -1;
         const distFromOcc = (sig.s - occS) * forwardSign;
-        if (distFromOcc < 0 && distFromOcc > -130) {
+        if (distFromOcc < 0 && distFromOcc > -135) {
           aspect = 'red';
-        } else if (distFromOcc > 0 && distFromOcc < 240) {
+        } else if (distFromOcc > 0 && distFromOcc < 245) {
           aspect = 'yellow';
         }
       }

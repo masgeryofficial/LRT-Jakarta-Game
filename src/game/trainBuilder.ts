@@ -781,28 +781,26 @@ export function buildTrain(
       car.add(antenna);
     }
 
-    if (!isAiCompanion || isFront) {
-      buildInterior(
-        car,
-        l,
-        sideLen,
-        sideOffsetZ,
-        w,
-        isJabodebek,
-        interiorLights,
-        seatMat,
-        accentMat,
-        poleMat,
-        pidsMat,
-        isFront,
-        isRear,
-      );
-      if (!isAiCompanion && (i === 0 || i === Math.floor(spec.carCount / 2))) {
-        const iLight = new THREE.PointLight(0xfef9c3, 1.35, 10.5, 1.05);
-        iLight.position.set(0, bodyBottomY + 2.02, sideOffsetZ);
-        car.add(iLight);
-        interiorPointLights.push(iLight);
-      }
+    buildInterior(
+      car,
+      l,
+      sideLen,
+      sideOffsetZ,
+      w,
+      isJabodebek,
+      interiorLights,
+      seatMat,
+      accentMat,
+      poleMat,
+      pidsMat,
+      isFront,
+      isRear,
+    );
+    if (!isAiCompanion && (i === 0 || i === Math.floor(spec.carCount / 2))) {
+      const iLight = new THREE.PointLight(0xfef9c3, 1.35, 10.5, 1.05);
+      iLight.position.set(0, bodyBottomY + 2.02, sideOffsetZ);
+      car.add(iLight);
+      interiorPointLights.push(iLight);
     }
 
     // Animated hollow-frame sliding doors with recessed clear glass panes & pocket jambs aligned to PSD

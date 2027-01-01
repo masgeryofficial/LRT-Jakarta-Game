@@ -13,6 +13,7 @@ import {
   SignalAspect,
   TelemetrySnapshot,
   TrafficCondition,
+  TrainId,
   WeatherType,
   formatClock,
   isRushHour,
@@ -53,21 +54,31 @@ export class LrtSimulatorEngine {
 
   private track: BuiltTrack | null = null;
   private train: BuiltTrain | null = null;
-  private aiTrain: BuiltTrain | null = null;
+  private aiPool: { trainId: TrainId; train: BuiltTrain; passengers: BuiltCarriagePassengers }[] = [];
+  private activeAiIdx = 0;
+  private aiCycleCount = 0;
+  private aiTrainLight: THREE.PointLight;
   private stations: BuiltStationsBundle | null = null;
   private city: BuiltCity | null = null;
   private stationHumans: BuiltStationHumans | null = null;
   private carriagePassengers: BuiltCarriagePassengers | null = null;
 
-  // Companion AI LRT train running on the LEFT parallel track!
+  // Companion AI LRT train running on the opposite parallel track!
   private aiS = 0;
   private aiSpeedMs = 0;
+  private aiLastSpeedMs = 0;
   private aiDir: RouteDirection = 'forward';
   private aiMode: 'side_by_side' | 'oncoming' = 'side_by_side';
   private aiModeTimer = 0;
   private aiWheelRot = 0;
   private aiHornCooldown = 0;
   private aiDistanceToPlayer = 999;
+  private aiStopState: 'cruising' | 'decelerating' | 'dwell' | 'departing' = 'cruising';
+  private aiTargetStationIdx = -1;
+  private aiLastStoppedStationIdx = -1;
+  private aiDwellTimer = 0;
+  private aiDoorProgress = 0;
+  private aiPidsTimer = 0;
 
   private config: SessionConfig;
   private graphicsQuality: GraphicsQuality = 'medium';
@@ -257,7 +268,8 @@ export class LrtSimulatorEngine {
     this.scene.add(this.envRig.group);
     this.stationNightLightA = new THREE.PointLight(0xfff4d6, 0, 56, 0.85);
     this.stationNightLightB = new THREE.PointLight(0xfff4d6, 0, 56, 0.85);
-    this.scene.add(this.stationNightLightA, this.stationNightLightB);
+    this.aiTrainLight = new THREE.PointLight(0xfef9c3, 0, 22, 1.0);
+    this.scene.add(this.stationNightLightA, this.stationNightLightB, this.aiTrainLight);
     this.activePixelRatioCap = this.isSoftwareGl
       ? 1
       : Math.min(window.devicePixelRatio, preset.pixelRatioCap);
@@ -349,10 +361,14 @@ export class LrtSimulatorEngine {
       this.train.dispose();
       this.train = null;
     }
-    if (this.aiTrain) {
-      this.aiTrain.cars.forEach((c) => this.scene.remove(c));
-      this.aiTrain.dispose();
-      this.aiTrain = null;
+    if (this.aiPool.length > 0) {
+      this.aiPool.forEach((entry) => {
+        entry.passengers.groups.forEach((g) => g.parent?.remove(g));
+        entry.passengers.dispose();
+        entry.train.cars.forEach((c) => this.scene.remove(c));
+        entry.train.dispose();
+      });
+      this.aiPool = [];
     }
   }
 
@@ -390,14 +406,38 @@ export class LrtSimulatorEngine {
     });
     this.audio.setTrainId(cfg.trainId);
 
-    // Spawn companion AI LRT train on the opposite parallel track running strictly in the opposite direction
+    // Pre-build alternating companion AI LRT pool: authentic LRT Jakarta (Hyundai Rotem) & LRT Jabodebek (PT INKA)
+    // Complete with full interiors & visible male/female passengers inside every carriage!
     const aiDirInit: RouteDirection = cfg.direction === 'forward' ? 'reverse' : 'forward';
     const aiDest =
       aiDirInit === 'forward'
         ? route.stations[route.stations.length - 1]
         : route.stations[0];
-    this.aiTrain = buildTrain(cfg.trainId, this.textures, aiDest.shortName, true);
-    this.aiTrain.cars.forEach((c) => this.scene.add(c));
+    const aiOrder: TrainId[] =
+      cfg.trainId === 'jakarta_hyundai'
+        ? ['jabodebek_inka', 'jakarta_hyundai']
+        : ['jakarta_hyundai', 'jabodebek_inka'];
+    this.aiPool = aiOrder.map((tid, idx) => {
+      const built = buildTrain(tid, this.textures, aiDest.shortName, true);
+      const pax = buildCarriagePassengers(tid, built.cars.length, tid === 'jakarta_hyundai' ? 107 + idx * 19 : 213 + idx * 23);
+      built.cars.forEach((c, cIdx) => {
+        const pg = pax.groups[cIdx];
+        if (pg) c.add(pg);
+        c.visible = idx === 0;
+        this.scene.add(c);
+      });
+      // Initialize passenger matrices immediately so passengers are visible from the very first frame
+      pax.update(0, 0, 0, 0, 1, 0.85, 1.0, 'full');
+      return { trainId: tid, train: built, passengers: pax };
+    });
+    this.activeAiIdx = 0;
+    this.aiCycleCount = 0;
+    this.aiStopState = 'cruising';
+    this.aiLastStoppedStationIdx = -1;
+    this.aiDwellTimer = 0;
+    this.aiDoorProgress = 0;
+    this.aiPidsTimer = 0;
+    this.aiLastSpeedMs = 12.5;
 
     // Position player train centered symmetrically at selected start station
     const clampedIdx = THREE.MathUtils.clamp(cfg.startStationIndex, 0, route.stations.length - 1);
@@ -408,8 +448,11 @@ export class LrtSimulatorEngine {
     this.autoSwitchState = null;
 
     // Position oncoming AI train naturally ahead on the opposite parallel track (zero teleporting!)
+    const activeAi = this.getActiveAi();
     const dirSignInit = cfg.direction === 'forward' ? 1 : -1;
-    const halfAiLen = this.aiTrain.spec.carCount * (this.aiTrain.spec.carLength + this.aiTrain.spec.gap) * 0.5;
+    const halfAiLen = activeAi
+      ? activeAi.train.spec.carCount * (activeAi.train.spec.carLength + activeAi.train.spec.gap) * 0.5
+      : 32;
     const aiMin = this.track.bufferMinS + halfAiLen + 10;
     const aiMax = this.track.bufferMaxS - halfAiLen - 10;
     this.aiDir = aiDirInit;
@@ -421,6 +464,7 @@ export class LrtSimulatorEngine {
         ? desiredStartAiS
         : THREE.MathUtils.clamp(this.s - dirSignInit * 195, aiMin, aiMax);
     this.aiSpeedMs = 12.5;
+    this.aiTargetStationIdx = this.pickNextAiStationIdx(this.aiS, this.aiDir, -1);
     this.aiHornCooldown = 0;
     this.smoothedAccel = 0;
     this.camBlendTimer = 0;
@@ -780,7 +824,20 @@ export class LrtSimulatorEngine {
         ? route.stations[route.stations.length - 1].shortName
         : route.stations[0].shortName;
     this.train?.setDestination(dest);
-    this.aiTrain?.setDestination(aiDest);
+    this.aiPool.forEach((entry) => entry.train.setDestination(aiDest));
+    this.aiStopState = 'cruising';
+    this.aiLastStoppedStationIdx = -1;
+    this.aiDwellTimer = 0;
+    this.aiDoorProgress = 0;
+    this.closeAllAiDoors();
+    const newDirSign = this.direction === 'forward' ? 1 : -1;
+    const relAfterRev = (this.aiS - this.s) * newDirSign;
+    if (relAfterRev < -160) {
+      // Queue next alternating LRT train ahead along the reversed view so it arrives promptly from the right side!
+      this.switchToNextAiTrain(310);
+    } else {
+      this.aiTargetStationIdx = this.pickNextAiStationIdx(this.aiS, this.aiDir, -1);
+    }
 
     this.placeTrainCars(0);
     this.placeAiTrainCars();
@@ -1116,7 +1173,7 @@ export class LrtSimulatorEngine {
       this.wheelRotation += (11.5 * dt) / 0.42;
       this.placeTrainCars(dt);
       const aiTrackLineMenu: 'A' | 'B' = this.trackLine === 'A' ? 'B' : 'A';
-      this.track.updateSignals(this.s, 'forward', this.trackLine, this.aiS, aiTrackLineMenu);
+      this.track.updateSignals(this.s, 'forward', this.trackLine, this.aiS, aiTrackLineMenu, this.aiDir);
 
       const focus = this.train.cars[0].position;
       const { nightFactor, rainFactor } = this.envRig.update(
@@ -1287,7 +1344,8 @@ export class LrtSimulatorEngine {
               ? routeNow.stations[routeNow.stations.length - 1].shortName
               : routeNow.stations[0].shortName;
           this.train.setDestination(destNow);
-          this.aiTrain?.setDestination(aiDestNow);
+          this.aiPool.forEach((entry) => entry.train.setDestination(aiDestNow));
+          this.aiTargetStationIdx = this.pickNextAiStationIdx(this.aiS, this.aiDir, -1);
           this.autoSwitchState = null;
           this.showAlert(`Manuver wesel selesai! Siap di Jalur ${this.trackLine} menuju ${destNow}.`, 'success', 3.4);
           this.emitTelemetry();
@@ -1481,7 +1539,14 @@ export class LrtSimulatorEngine {
 
     // Update signals, lighting, environment, traffic, realistic humans (station + inside carriages)
     const aiTrackLineNow: 'A' | 'B' = this.trackLine === 'A' ? 'B' : 'A';
-    const sigAspect = this.track.updateSignals(this.s, this.direction, this.trackLine, this.aiS, aiTrackLineNow);
+    const sigAspect = this.track.updateSignals(
+      this.s,
+      this.direction,
+      this.trackLine,
+      this.aiS,
+      aiTrackLineNow,
+      this.aiDir,
+    );
     const focus = this.train.cars[0].position;
     const preset = GRAPHICS_PRESETS[this.graphicsQuality];
     const effectiveRainCap = this.screenRecordMode ? Math.min(preset.rainParticles, 450) : preset.rainParticles;
@@ -1702,19 +1767,97 @@ export class LrtSimulatorEngine {
     }
   }
 
+  private getActiveAi(): { trainId: TrainId; train: BuiltTrain; passengers: BuiltCarriagePassengers } | null {
+    return this.aiPool[this.activeAiIdx] ?? null;
+  }
+
+  private closeAllAiDoors(): void {
+    this.aiPool.forEach((entry) => {
+      entry.train.doors.forEach((d) => {
+        d.left.position.z = d.baseLeftZ;
+        d.right.position.z = d.baseRightZ;
+      });
+    });
+  }
+
+  private pickNextAiStationIdx(sPos: number, dir: RouteDirection, excludeIdx: number): number {
+    if (!this.track) return -1;
+    const dists = this.track.stationDistances;
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < dists.length; i++) {
+      if (i === excludeIdx) continue;
+      const ahead = dir === 'forward' ? dists[i] - sPos : sPos - dists[i];
+      if (ahead >= -1.5 && ahead < bestDist) {
+        bestDist = ahead;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  private switchToNextAiTrain(preferredAheadDist = 420): void {
+    if (!this.track || this.aiPool.length === 0) return;
+    this.activeAiIdx = (this.activeAiIdx + 1) % this.aiPool.length;
+    this.aiCycleCount += 1;
+
+    this.aiPool.forEach((entry, idx) => {
+      const vis = idx === this.activeAiIdx;
+      entry.train.cars.forEach((c) => {
+        c.visible = vis;
+      });
+    });
+
+    const active = this.getActiveAi();
+    if (!active) return;
+
+    const route = ROUTES[this.config.routeId];
+    const aiDest =
+      this.aiDir === 'forward'
+        ? route.stations[route.stations.length - 1].shortName
+        : route.stations[0].shortName;
+    active.train.setDestination(aiDest);
+
+    const halfTrainLen =
+      active.train.spec.carCount * (active.train.spec.carLength + active.train.spec.gap) * 0.5;
+    const safeMin = this.track.bufferMinS + halfTrainLen + 10;
+    const safeMax = this.track.bufferMaxS - halfTrainLen - 10;
+    const dirSign = this.direction === 'forward' ? 1 : -1;
+    const desired = this.s + dirSign * preferredAheadDist;
+    if (desired >= safeMin && desired <= safeMax) {
+      this.aiS = desired;
+    } else {
+      // Near terminus buffer: start gracefully from opposite overrun end so it approaches head-on
+      this.aiS = this.aiDir === 'forward' ? safeMin + 12 : safeMax - 12;
+    }
+    this.aiSpeedMs = 11.5;
+    this.aiLastSpeedMs = 11.5;
+    this.aiStopState = 'cruising';
+    this.aiLastStoppedStationIdx = -1;
+    this.aiDwellTimer = 0;
+    this.aiDoorProgress = 0;
+    this.closeAllAiDoors();
+    this.aiTargetStationIdx = this.pickNextAiStationIdx(this.aiS, this.aiDir, -1);
+
+    // Refresh passenger occupancy mix for this cycle so every passing train looks varied & populated
+    const cycleRush = [0.76, 0.94, 0.64, 0.88][this.aiCycleCount % 4];
+    active.passengers.update(0, 0, 0, 0, 1, cycleRush, 1.0, 'full');
+  }
+
   private placeAiTrainCars(): void {
-    if (!this.track || !this.aiTrain) return;
-    const spec = this.aiTrain.spec;
+    const active = this.getActiveAi();
+    if (!this.track || !active) return;
+    const spec = active.train.spec;
     const spacing = spec.carLength + spec.gap;
     const centerBias = ((spec.carCount - 1) * spacing) / 2;
     const aiDirSign = this.aiDir === 'forward' ? 1 : -1;
-    // ALWAYS run on the opposite parallel track (mathematically ALWAYS the LEFT track from player's cab!)
+    // Opposite parallel track: LEFT of player when going forward on Track A; RIGHT of reversed camera when going reverse on Track A!
     const aiTrackLine: 'A' | 'B' = this.trackLine === 'A' ? 'B' : 'A';
 
-    for (let i = 0; i < this.aiTrain.cars.length; i++) {
+    for (let i = 0; i < active.train.cars.length; i++) {
       const carS = this.aiS + aiDirSign * (centerBias - i * spacing);
       this.track.getPointAndFrame(carS, aiTrackLine, this._pos, this._tan, this._right);
-      const car = this.aiTrain.cars[i];
+      const car = active.train.cars[i];
       car.position.copy(this._pos);
       this._lookTarget.set(
         this._pos.x + this._tan.x * aiDirSign,
@@ -1726,52 +1869,178 @@ export class LrtSimulatorEngine {
   }
 
   private stepAiTrain(dt: number, nightFactor: number, rainFactor: number, isMenuPreview: boolean): void {
-    if (!this.track || !this.aiTrain) return;
+    const active = this.getActiveAi();
+    if (!this.track || !active) return;
     const dirSign = this.direction === 'forward' ? 1 : -1;
     const halfTrainLen =
-      this.aiTrain.spec.carCount * (this.aiTrain.spec.carLength + this.aiTrain.spec.gap) * 0.5;
+      active.train.spec.carCount * (active.train.spec.carLength + active.train.spec.gap) * 0.5;
     const safeMin = this.track.bufferMinS + halfTrainLen + 10;
     const safeMax = this.track.bufferMaxS - halfTrainLen - 10;
 
     this.aiHornCooldown = Math.max(0, this.aiHornCooldown - dt);
     this.aiModeTimer += dt;
 
-    // Realistic Indonesian dual-track operation: AI train ALWAYS travels in the opposite direction on the parallel track!
+    // Realistic dual-track operation: AI ALWAYS runs in the opposite direction on the opposite parallel track
     this.aiDir = this.direction === 'forward' ? 'reverse' : 'forward';
     this.aiMode = 'oncoming';
     const aiDirSign = this.aiDir === 'forward' ? 1 : -1;
+    const aiTrackLine: 'A' | 'B' = this.trackLine === 'A' ? 'B' : 'A';
     const trackLimitMs = this.track.getSpeedLimitAt(this.aiS) / 3.6;
-    const targetSpd = isMenuPreview ? Math.min(12.5, trackLimitMs) : Math.min(16.5, trackLimitMs);
-    this.aiSpeedMs = THREE.MathUtils.damp(this.aiSpeedMs, targetSpd, 1.4, dt);
-    this.aiS += aiDirSign * this.aiSpeedMs * dt;
 
-    // Recycle smoothly far outside player sight when passing terminus overrun (never teleport mid-screen!)
-    const relAlong = (this.aiS - this.s) * dirSign;
-    if (this.aiS <= safeMin || this.aiS >= safeMax) {
-      this.aiS = aiDirSign > 0 ? safeMin + 2 : safeMax - 2;
-    } else if (relAlong < -520) {
-      const respawnAhead = this.s + dirSign * 440;
-      if (respawnAhead > safeMin && respawnAhead < safeMax) {
-        this.aiS = respawnAhead;
+    // Ensure valid next station target along aiDir
+    if (this.aiTargetStationIdx < 0) {
+      this.aiTargetStationIdx = this.pickNextAiStationIdx(this.aiS, this.aiDir, this.aiLastStoppedStationIdx);
+    }
+
+    // Station stopping & brief dwell cycle (only during active gameplay; menu preview cruises smoothly)
+    let targetSpd = isMenuPreview ? Math.min(12.5, trackLimitMs) : Math.min(16.5, trackLimitMs);
+    if (!isMenuPreview) {
+      // Respect red signals directly ahead along AI travel direction
+      let aiSignalSlow = false;
+      let aiSignalStop = false;
+      for (const sig of this.track.signals) {
+        if (sig.side !== aiTrackLine) continue;
+        const ahead = (sig.s - this.aiS) * aiDirSign;
+        if (ahead > 4 && ahead < 85) {
+          if (sig.redMat.color.r > 0.5) aiSignalStop = true;
+          else if (sig.yellowMat.color.r > 0.5 && ahead < 60) aiSignalSlow = true;
+        }
       }
+
+      if (this.aiStopState === 'dwell') {
+        this.aiSpeedMs = 0;
+        targetSpd = 0;
+        this.aiDwellTimer += dt;
+        const dwellDuration = 4.6;
+        if (this.aiDwellTimer < dwellDuration - 1.25) {
+          this.aiDoorProgress = Math.min(1, this.aiDoorProgress + dt * 0.9);
+        } else {
+          this.aiDoorProgress = Math.max(0, this.aiDoorProgress - dt * 0.95);
+        }
+        if (this.aiDwellTimer >= dwellDuration) {
+          this.aiDoorProgress = 0;
+          this.aiDwellTimer = 0;
+          this.aiLastStoppedStationIdx = this.aiTargetStationIdx;
+          this.aiStopState = 'departing';
+          this.aiTargetStationIdx = this.pickNextAiStationIdx(this.aiS, this.aiDir, this.aiLastStoppedStationIdx);
+        }
+      } else {
+        this.aiDoorProgress = Math.max(0, this.aiDoorProgress - dt * 1.1);
+        if (this.aiTargetStationIdx >= 0) {
+          const stS = this.track.stationDistances[this.aiTargetStationIdx];
+          const distToSt = (stS - this.aiS) * aiDirSign;
+          if (distToSt >= -1.5 && distToSt <= 115) {
+            this.aiStopState = 'decelerating';
+            const brakeSpd = Math.sqrt(2 * 0.95 * Math.max(0, distToSt));
+            targetSpd = Math.min(targetSpd, brakeSpd);
+            if (distToSt <= 1.8 && this.aiSpeedMs < 3.6) {
+              this.aiS = stS;
+              this.aiSpeedMs = 0;
+              this.aiStopState = 'dwell';
+              this.aiDwellTimer = 0;
+              targetSpd = 0;
+            }
+          } else if (this.aiStopState === 'departing' && this.aiSpeedMs > 5.5) {
+            this.aiStopState = 'cruising';
+          }
+        }
+        if (aiSignalStop && this.aiStopState !== 'dwell') {
+          targetSpd = 0;
+        } else if (aiSignalSlow) {
+          targetSpd = Math.min(targetSpd, 7.5);
+        }
+      }
+    }
+
+    if (this.aiStopState !== 'dwell') {
+      const accelRate = targetSpd < this.aiSpeedMs ? 2.2 : 1.15;
+      this.aiSpeedMs = THREE.MathUtils.damp(this.aiSpeedMs, targetSpd, accelRate, dt);
+      if (this.aiSpeedMs < 0.08 && targetSpd === 0) this.aiSpeedMs = 0;
+      this.aiS += aiDirSign * this.aiSpeedMs * dt;
+    }
+
+    // Recycle & alternate LRT Jakarta <-> LRT Jabodebek safely outside player view (never teleport mid-screen!)
+    const relAlong = (this.aiS - this.s) * dirSign;
+    if (this.aiS <= safeMin || this.aiS >= safeMax || relAlong < -460) {
+      this.switchToNextAiTrain(420);
     }
 
     this.aiS = THREE.MathUtils.clamp(this.aiS, safeMin, safeMax);
     this.aiWheelRot += (this.aiSpeedMs * dt) / 0.42;
-    this.aiTrain.bogieWheels.forEach((ws) => {
+    active.train.bogieWheels.forEach((ws) => {
       ws.rotation.x = this.aiWheelRot;
     });
-    this.aiTrain.headlightsFront.emissiveIntensity = 2.6 + nightFactor * 1.4 + rainFactor * 0.6;
-    this.aiTrain.headlightsRear.emissiveIntensity = 2.0 + nightFactor * 1.0;
-    this.aiTrain.interiorLights.emissiveIntensity = 0.75 + nightFactor * 0.85;
+
+    // Animate AI carriage sliding doors aligned with station dwell
+    const aiSlide = this.aiDoorProgress * 0.56;
+    active.train.doors.forEach((d) => {
+      d.left.position.z = d.baseLeftZ - aiSlide;
+      d.right.position.z = d.baseRightZ + aiSlide;
+    });
+
+    // Bright exterior headlamps/taillights & glowing passenger interior strips (clearly visible day & night!)
+    active.train.headlightsFront.emissiveIntensity = 2.8 + nightFactor * 1.6 + rainFactor * 0.6;
+    active.train.headlightsRear.emissiveIntensity = 2.2 + nightFactor * 1.2;
+    active.train.interiorLights.emissiveIntensity = 0.95 + nightFactor * 1.85;
 
     this.placeAiTrainCars();
 
-    // Zero-GC spatial audio with Doppler shift + stereo pan + oncoming horn salute!
-    const aiLead = this.aiTrain.cars[0];
+    // Update single reusable warm interior light inside active AI train at night so passengers stand out through glass!
+    const midCarIdx = Math.min(1, active.train.cars.length - 1);
+    const midCar = active.train.cars[midCarIdx];
+    this.aiTrainLight.position.set(midCar.position.x, midCar.position.y + 2.25, midCar.position.z);
+    this.aiTrainLight.intensity = nightFactor > 0.05 ? nightFactor * 3.2 : 0;
+
+    // Update passengers inside the active AI train (visible when moving AND stopped at stations!)
+    const aiAccelMs2 = dt > 0.001 ? (this.aiSpeedMs - this.aiLastSpeedMs) / dt : 0;
+    this.aiLastSpeedMs = this.aiSpeedMs;
+    const aiLead = active.train.cars[0];
     const dist = this.camera.position.distanceTo(aiLead.position);
     this.aiDistanceToPlayer = Math.abs(this.aiS - this.s);
+    const cycleRush = [0.76, 0.94, 0.64, 0.88][this.aiCycleCount % 4];
+    const aiDoorLocalSide: -1 | 1 =
+      aiTrackLine === 'A'
+        ? this.aiDir === 'forward' ? -1 : 1
+        : this.aiDir === 'forward' ? 1 : -1;
+    const aiPaxMode = dist < 175 ? 'full' : dist < 420 ? 'throttled' : 'hidden';
+    const preset = GRAPHICS_PRESETS[this.graphicsQuality];
+    active.passengers.update(
+      dt,
+      aiAccelMs2,
+      0,
+      this.aiDoorProgress,
+      aiDoorLocalSide,
+      cycleRush,
+      Math.max(0.72, preset.npcDensity),
+      aiPaxMode,
+    );
 
+    // Refresh digital PIDS inside passing AI train ~1Hz when nearby
+    this.aiPidsTimer += dt;
+    if (dist < 140 && this.aiPidsTimer >= 0.95) {
+      this.aiPidsTimer = 0;
+      const routeNow = ROUTES[this.config.routeId];
+      const nextIdx = THREE.MathUtils.clamp(
+        this.aiTargetStationIdx >= 0 ? this.aiTargetStationIdx : 0,
+        0,
+        routeNow.stations.length - 1,
+      );
+      const nextName = routeNow.stations[nextIdx]?.name || routeNow.shortName;
+      const destShort =
+        this.aiDir === 'forward'
+          ? routeNow.stations[routeNow.stations.length - 1].shortName
+          : routeNow.stations[0].shortName;
+      active.train.updatePids(
+        routeNow.shortName,
+        nextName,
+        nextName,
+        destShort,
+        this.aiSpeedMs * 3.6,
+        this.aiDoorProgress > 0.2,
+      );
+    }
+
+    // Zero-GC spatial audio with Doppler shift + stereo pan + oncoming horn salute!
     this._camRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
     this._toAi.subVectors(aiLead.position, this.camera.position);
     const pan = this._toAi.lengthSq() > 0.01 ? this._camRight.dot(this._toAi.normalize()) : -0.6;
@@ -1783,7 +2052,7 @@ export class LrtSimulatorEngine {
 
     if (!isMenuPreview) {
       this.audio.updateAiTrainAudio(pan, dist, this.aiSpeedMs * 3.6, closingSpeedMs);
-      if (dist > 18 && dist < 85 && relAlong > 12 && this.aiHornCooldown <= 0) {
+      if (dist > 18 && dist < 85 && relAlong > 12 && this.aiSpeedMs > 3 && this.aiHornCooldown <= 0) {
         this.aiHornCooldown = 16;
         this.audio.playAiPassHorn(pan, dist);
       }
