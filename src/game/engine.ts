@@ -22,7 +22,12 @@ import { BuiltTrack, buildRouteTrack } from './trackBuilder';
 import { BuiltTrain, buildTrain } from './trainBuilder';
 import { BuiltStationsBundle, buildAllStations } from './stationBuilder';
 import { BuiltCity, buildJakartaCity } from './cityBuilder';
-import { BuiltNpcSystem, buildNpcSystem } from './npcBuilder';
+import {
+  BuiltCarriagePassengers,
+  BuiltStationHumans,
+  buildCarriagePassengers,
+  buildStationHumans,
+} from './humanCrowd';
 import { EnvironmentRig, createEnvironmentRig } from './environment';
 
 export interface EngineCallbacks {
@@ -47,7 +52,8 @@ export class LrtSimulatorEngine {
   private aiTrain: BuiltTrain | null = null;
   private stations: BuiltStationsBundle | null = null;
   private city: BuiltCity | null = null;
-  private npcs: BuiltNpcSystem | null = null;
+  private stationHumans: BuiltStationHumans | null = null;
+  private carriagePassengers: BuiltCarriagePassengers | null = null;
 
   // Companion AI LRT train running on the LEFT parallel track!
   private aiS = 0;
@@ -89,6 +95,9 @@ export class LrtSimulatorEngine {
   // Trip scoring & stats
   private visitedStationIndices = new Set<number>();
   private lastAnnouncedStation = -1;
+  private lastSpeedMs = 0;
+  private safetyNoticeTimer = 26;
+  private safetyNoticeIndex = 0;
   private stopErrorsMeters: number[] = [];
   private overspeedEvents = 0;
   private emergencyBrakeCount = 0;
@@ -203,6 +212,9 @@ export class LrtSimulatorEngine {
     this.envRig = createEnvironmentRig(this.scene, this.isSoftwareGl);
     this.scene.add(this.envRig.group);
     this.audio = new LrtAudioEngine();
+    this.audio.setAnnouncementErrorHandler((msg) => {
+      this.showAlert(`Pengumuman suara: ${msg}`, 'warning', 4.0);
+    });
 
     // Load initial live 3D showcase world
     this.buildWorld(initialConfig);
@@ -258,10 +270,15 @@ export class LrtSimulatorEngine {
       this.city.dispose();
       this.city = null;
     }
-    if (this.npcs) {
-      this.scene.remove(this.npcs.group);
-      this.npcs.dispose();
-      this.npcs = null;
+    if (this.stationHumans) {
+      this.scene.remove(this.stationHumans.group);
+      this.stationHumans.dispose();
+      this.stationHumans = null;
+    }
+    if (this.carriagePassengers) {
+      this.carriagePassengers.groups.forEach((g) => g.parent?.remove(g));
+      this.carriagePassengers.dispose();
+      this.carriagePassengers = null;
     }
     if (this.train) {
       this.train.cars.forEach((c) => this.scene.remove(c));
@@ -291,15 +308,20 @@ export class LrtSimulatorEngine {
     this.city = buildJakartaCity(route, this.track, this.textures);
     this.scene.add(this.city.group);
 
-    this.npcs = buildNpcSystem(route, this.track);
-    this.scene.add(this.npcs.group);
+    this.stationHumans = buildStationHumans(route, this.track);
+    this.scene.add(this.stationHumans.group);
 
     const destStation =
       cfg.direction === 'forward'
         ? route.stations[route.stations.length - 1]
         : route.stations[0];
     this.train = buildTrain(cfg.trainId, this.textures, destStation.shortName, false);
-    this.train.cars.forEach((c) => this.scene.add(c));
+    this.carriagePassengers = buildCarriagePassengers(cfg.trainId, this.train.cars.length);
+    this.train.cars.forEach((c, idx) => {
+      const paxGroup = this.carriagePassengers?.groups[idx];
+      if (paxGroup) c.add(paxGroup);
+      this.scene.add(c);
+    });
     this.audio.setTrainId(cfg.trainId);
 
     // Spawn companion AI LRT train automatically matching the selected route (runs on LEFT parallel track!)
@@ -347,6 +369,9 @@ export class LrtSimulatorEngine {
     this.visitedStationIndices.clear();
     this.visitedStationIndices.add(clampedIdx);
     this.lastAnnouncedStation = clampedIdx;
+    this.lastSpeedMs = 0;
+    this.safetyNoticeTimer = 26;
+    this.safetyNoticeIndex = 0;
     this.stopErrorsMeters = [];
     this.overspeedEvents = 0;
     this.emergencyBrakeCount = 0;
@@ -375,7 +400,8 @@ export class LrtSimulatorEngine {
     this.showAlert(`Berangkat dari ${startName} menuju ${dest}`, 'info', 4.5);
     if (this.autoAnnouncementEnabled) {
       this.audio.playChimeAndAnnounce(
-        `Selamat datang di ${TRAIN_SPECS[cfg.trainId].operator}. Kereta tujuan ${dest} akan segera berangkat dari Stasiun ${startName}.`,
+        `Selamat datang di ${TRAIN_SPECS[cfg.trainId].operator}. Kereta tujuan akhir ${dest} akan segera berangkat dari Stasiun ${startName}. Demi keselamatan bersama, silakan berpegangan erat dan dahulukan penumpang yang akan turun.`,
+        { priority: true },
       );
     }
   }
@@ -493,9 +519,23 @@ export class LrtSimulatorEngine {
       this.notch = Math.min(this.notch, 0);
       this.audio.playDoorSlide(true);
       this.recordStationStop(stIdx);
+      if (this.autoAnnouncementEnabled && this.track) {
+        const route = ROUTES[this.config.routeId];
+        const stName = route.stations[stIdx]?.name || 'Stasiun';
+        this.audio.playChimeAndAnnounce(
+          `Stasiun ${stName}. Pintu sebelah kanan dibuka. Harap berhati-hati melangkah dan perhatikan celah antara kereta dan peron.`,
+          { priority: true },
+        );
+      }
     } else {
       this.doorState = 'closing';
       this.audio.playDoorSlide(false);
+      if (this.autoAnnouncementEnabled) {
+        this.audio.playChimeAndAnnounce(
+          'Perhatian, pintu akan segera ditutup. Harap tidak memaksakan diri masuk atau menahan pintu.',
+          { priority: true },
+        );
+      }
     }
     this.emitTelemetry();
   }
@@ -547,9 +587,9 @@ export class LrtSimulatorEngine {
     const dest = this.direction === 'forward' ? route.stations[route.stations.length - 1].name : route.stations[0].name;
     const text =
       this.findCurrentStationZone() >= 0
-        ? `Stasiun ${route.stations[this.findCurrentStationZone()].name}. Pintu dibuka, harap hati-hati melangkah. Perjalanan selanjutnya menuju ${dest}.`
-        : `Perhatian penumpang, stasiun berikutnya adalah Stasiun ${info.name}. Harap bersiap bagi penumpang yang akan turun.`;
-    this.audio.playChimeAndAnnounce(text);
+        ? `Stasiun ${route.stations[this.findCurrentStationZone()].name}. Pintu sebelah kanan dibuka, harap berhati-hati melangkah dan perhatikan celah antara kereta dan peron. Perjalanan selanjutnya menuju ${dest}.`
+        : `Perhatian penumpang, stasiun berikutnya adalah Stasiun ${info.name}. Harap bersiap bagi penumpang yang akan turun dan utamakan tempat duduk prioritas bagi lansia, ibu hamil, penyandang disabilitas, serta penumpang membawa balita.`;
+    this.audio.playChimeAndAnnounce(text, { priority: true });
     this.showAlert('Pengumuman stasiun disiarkan.', 'info', 2.4);
   }
 
@@ -653,10 +693,6 @@ export class LrtSimulatorEngine {
       3.8,
     );
 
-    if (this.autoAnnouncementEnabled) {
-      this.audio.playChimeAndAnnounce(`Tiba di Stasiun ${stName}. Pintu akan dibuka.`);
-    }
-
     // Check terminus mission complete
     const targetTerminus = this.direction === 'forward' ? route.stations.length - 1 : 0;
     if (stIdx === targetTerminus) {
@@ -742,7 +778,7 @@ export class LrtSimulatorEngine {
   }
 
   private stepSimulation(dt: number): void {
-    if (!this.track || !this.train || !this.stations || !this.city || !this.npcs) return;
+    if (!this.track || !this.train || !this.stations || !this.city || !this.stationHumans) return;
 
     const speedLimitKmh = this.track.getSpeedLimitAt(this.s);
     const rainFactorTarget = this.weather === 'hujan' ? 1 : 0;
@@ -767,8 +803,10 @@ export class LrtSimulatorEngine {
       this.city.setNightFactor(nightFactor);
       this.city.setWetness(rainFactor);
       this.stations.setNightFactor(nightFactor);
-      this.city.updateTraffic(dt, 0.65, nightFactor, rainFactor, GRAPHICS_PRESETS[this.graphicsQuality].trafficDensity);
-      this.npcs.update(dt, -1, false, 0.65, GRAPHICS_PRESETS[this.graphicsQuality].npcDensity);
+      const menuPreset = GRAPHICS_PRESETS[this.graphicsQuality];
+      this.city.updateTraffic(dt, 0.65, nightFactor, rainFactor, menuPreset.trafficDensity);
+      this.stationHumans.update(dt, -1, false, 1, 0.65, menuPreset.npcDensity);
+      this.carriagePassengers?.update(dt, 0, Math.sin(this.suspPhase * 0.85) * 0.008, 0, -1, 0.65, menuPreset.npcDensity);
       this.stepAiTrain(dt, nightFactor, rainFactor, true);
 
       // Orbit cinematic camera around front car on menu
@@ -805,9 +843,9 @@ export class LrtSimulatorEngine {
       d.right.position.z = d.baseRightZ + slide;
     });
     if (stIdx >= 0) {
-      // Open ONLY the player's platform side PSD (never open track-facing or AI-facing side!)
-      const platformSide: -1 | 1 = this.trackLine === 'A' ? 1 : -1;
-      this.stations.setStationDoorProgress(stIdx, this.doorProgress, platformSide);
+      // Open ONLY the player's adjacent side-platform PSD (aligned with Object3D.lookAt local -X = +right)
+      const stationPsdSide: -1 | 1 = this.trackLine === 'A' ? -1 : 1;
+      this.stations.setStationDoorProgress(stIdx, this.doorProgress, stationPsdSide);
     }
 
     // ATO / GoA3 Automatic Driving Mode
@@ -919,10 +957,36 @@ export class LrtSimulatorEngine {
       nextInfo.idx !== this.lastAnnouncedStation
     ) {
       this.lastAnnouncedStation = nextInfo.idx;
-      this.audio.playChimeAndAnnounce(`Perhatian, stasiun berikutnya adalah Stasiun ${nextInfo.name}.`);
+      this.safetyNoticeTimer = Math.max(this.safetyNoticeTimer, 18);
+      this.audio.playChimeAndAnnounce(
+        `Perhatian penumpang, sesaat lagi kereta akan tiba di Stasiun ${nextInfo.name}. Pintu sebelah kanan akan dibuka. Harap bersiap dan periksa kembali barang bawaan Anda.`,
+      );
+    }
+
+    // Periodic Indonesian LRT priority seat & passenger safety announcements between stations
+    if (
+      this.autoAnnouncementEnabled &&
+      this.speedMs > 5.0 &&
+      nextInfo.distanceM > 280 &&
+      this.doorState === 'closed'
+    ) {
+      this.safetyNoticeTimer -= dt;
+      if (this.safetyNoticeTimer <= 0) {
+        this.safetyNoticeTimer = 42;
+        const safetyMessages = [
+          'Mohon perhatian. Kursi prioritas diperuntukkan bagi lanjut usia, ibu hamil, penyandang disabilitas, serta penumpang yang membawa anak kecil. Terima kasih atas kepedulian Anda.',
+          'Demi kenyamanan dan keselamatan bersama, mohon tetap berpegangan pada pegangan tangan, perhatikan barang bawaan Anda, dan tidak makan, minum, maupun merokok di dalam kereta.',
+          'Pemberitahuan kepada seluruh penumpang, mohon selalu mendahulukan penumpang yang akan turun dan menjaga kebersihan di dalam rangkaian kereta maupun area stasiun.',
+        ];
+        const msg = safetyMessages[this.safetyNoticeIndex % safetyMessages.length];
+        this.safetyNoticeIndex += 1;
+        this.audio.playChimeAndAnnounce(msg, { withChime: true });
+      }
     }
 
     // Animate train cars, bogie wheels, wipers, driver lever & hand
+    const accelMs2 = dt > 0.001 ? (this.speedMs - this.lastSpeedMs) / dt : 0;
+    this.lastSpeedMs = this.speedMs;
     this.placeTrainCars(dt);
     this.train.bogieWheels.forEach((ws) => {
       ws.rotation.x = this.wheelRotation;
@@ -943,7 +1007,7 @@ export class LrtSimulatorEngine {
       this.train.wiperRight.rotation.z = THREE.MathUtils.damp(this.train.wiperRight.rotation.z, 0, 5, dt);
     }
 
-    // Update signals, lighting, environment, traffic, NPCs
+    // Update signals, lighting, environment, traffic, realistic humans (station + inside carriages)
     const sigAspect = this.track.updateSignals(this.s, this.direction);
     const focus = this.train.cars[0].position;
     const preset = GRAPHICS_PRESETS[this.graphicsQuality];
@@ -957,11 +1021,16 @@ export class LrtSimulatorEngine {
     );
 
     const rush = isRushHour(this.timeHour) ? 1.0 : 0.35;
+    const doorsOpenNow = this.doorState === 'open' || this.doorState === 'opening';
+    const humanPlatformSide: -1 | 1 = this.trackLine === 'A' ? 1 : -1;
+    const lateralSway = Math.sin(this.suspPhase * 0.85) * 0.008 * Math.min(1, this.speedMs / 18);
+
     this.city.setNightFactor(nightFactor);
     this.city.setWetness(rainFactor);
     this.stations.setNightFactor(nightFactor);
     this.city.updateTraffic(dt, rush, nightFactor, rainFactor, preset.trafficDensity);
-    this.npcs.update(dt, stIdx, this.doorState === 'open' || this.doorState === 'opening', rush, preset.npcDensity);
+    this.stationHumans.update(dt, stIdx, doorsOpenNow, humanPlatformSide, rush, preset.npcDensity);
+    this.carriagePassengers?.update(dt, accelMs2, lateralSway, this.doorProgress, -1, rush, preset.npcDensity);
 
     // Update companion AI LRT train running on the LEFT parallel track!
     this.stepAiTrain(dt, nightFactor, rainFactor, false);
@@ -974,6 +1043,22 @@ export class LrtSimulatorEngine {
     this.train.headlightsRear.emissiveIntensity = this.lightsOn ? 2.1 : 0.1;
     if (this.train.cabLight) this.train.cabLight.intensity = this.cabLightOn ? 0.55 + nightFactor * 0.65 : 0.08;
     this.train.interiorLights.emissiveIntensity = 0.7 + nightFactor * 0.9;
+
+    // Dynamic passenger crowd acoustics shifting smoothly by camera location, station proximity & door state
+    let nearestStationDist = Infinity;
+    for (const sd of this.track.stationDistances) {
+      nearestStationDist = Math.min(nearestStationDist, Math.abs(this.s - sd));
+    }
+    const nearStationFactor = THREE.MathUtils.clamp(1 - nearestStationDist / 160, 0, 1);
+    const crowdLoc =
+      this.cameraMode === 'driver'
+        ? 'cab'
+        : this.cameraMode === 'passenger' || this.cameraMode === 'interior'
+          ? 'interior'
+          : nearestStationDist < 75
+            ? 'station'
+            : 'outside';
+    this.audio.setCrowdAcousticState(crowdLoc, doorsOpenNow, nearStationFactor, (0.45 + rush * 0.55) * preset.npcDensity);
 
     // Audio synthesizer update
     this.audio.update(

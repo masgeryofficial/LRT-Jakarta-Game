@@ -4,22 +4,56 @@ function THREE_CLAMP(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
+export type CrowdAcousticLocation = 'cab' | 'interior' | 'station' | 'outside';
+
+interface QueuedAnnouncement {
+  text: string;
+  style?: string;
+  withChime: boolean;
+}
+
 /**
- * Spatial 4D Web Audio Engine with authentic multi-layered traction synthesis:
- * - LRT Jabodebek (PT INKA): stepped Siemens-like VVVF-IGBT inverter modulation + heavy viaduct rumble
- * - LRT Jakarta (Hyundai Rotem): smoother melodic Korean inverter sweep + lighter articulated roll
- * - Automatic interior cabin acoustic muffling (low-pass filter + exterior attenuation vs open exterior)
- * - Periodic air compressor hiss, pneumatic sliding doors, multi-note Indonesian warning chime (no harsh single beep),
- *   cabin AC hum, dynamic rail joint thumps on elevated viaducts, horn, rain, urban ambience, & SpeechSynthesis.
+ * Spatial 4D Web Audio Engine:
+ * - Authentic multi-layered VVVF traction inverter (PT INKA stepped vs Hyundai Rotem melodic)
+ * - Automatic cabin acoustic muffling (low-pass filter + exterior attenuation vs open exterior)
+ * - Real natural Indonesian female voice PA announcements fetched from server-side /api/tts (zero robot speechSynthesis!)
+ * - Warm PA speaker EQ with subtle platform reverb tail + authentic Indonesian LRT 3-tone chime
+ * - Multi-layer formant-filtered human passenger crowd ambience + boarding/alighting footstep bursts
+ *   dynamically shifting between driver cab, carriage interior, station platform, and door-open state
+ * - Spatial AI companion LRT train bus with inverse-distance rolloff & Doppler pitch shift
  */
 export class LrtAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private exteriorBus: GainNode | null = null;
-  private exteriorFilter: BiquadFilterNode | null = null; // Automatic cabin muffling LPF
+  private exteriorFilter: BiquadFilterNode | null = null;
   private interiorBus: GainNode | null = null;
   private motorPanner: StereoPannerNode | null = null;
   private envGain: GainNode | null = null;
+
+  // Dedicated PA Speaker bus (always intelligible, subtle station echo when outside)
+  private paBus: GainNode | null = null;
+  private paEchoGain: GainNode | null = null;
+  private paCurrentSource: AudioBufferSourceNode | null = null;
+  private paBufferCache = new Map<string, AudioBuffer>();
+  private announcementQueue: QueuedAnnouncement[] = [];
+  private isSpeaking = false;
+  private announcementSeq = 0;
+  private onAnnouncementError: ((msg: string) => void) | null = null;
+  private lastErrorReportedAt = 0;
+  private ttsRateLimitedUntil = 0;
+  private rateLimitNotified = false;
+
+  // Multi-layer Passenger Crowd Ambience Bus
+  private crowdGain: GainNode | null = null;
+  private crowdFilter: BiquadFilterNode | null = null;
+  private crowdEchoGain: GainNode | null = null;
+  private crowdLocation: CrowdAcousticLocation = 'cab';
+  private crowdBoardingActive = false;
+  private crowdNearStation = 0;
+  private crowdDensity = 0.7;
+  private crowdMurmurOscs: OscillatorNode[] = [];
+  private footstepTimer = 0.3;
 
   // Multi-layer traction inverter oscillators
   private invFund: OscillatorNode | null = null;
@@ -61,6 +95,10 @@ export class LrtAudioEngine {
     muted: false,
   };
 
+  public setAnnouncementErrorHandler(cb: (msg: string) => void): void {
+    this.onAnnouncementError = cb;
+  }
+
   public unlock(): void {
     if (this.initialized) {
       if (this.ctx && this.ctx.state === 'suspended') {
@@ -69,14 +107,15 @@ export class LrtAudioEngine {
       return;
     }
     try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.connect(this.ctx.destination);
 
-      // Exterior sound bus passes through a dynamic Low-Pass Filter for automatic cabin muffling!
+      // Exterior sound bus passes through a dynamic Low-Pass Filter for automatic cabin muffling
       this.exteriorFilter = this.ctx.createBiquadFilter();
       this.exteriorFilter.type = 'lowpass';
       this.exteriorFilter.frequency.value = 1150;
@@ -98,11 +137,118 @@ export class LrtAudioEngine {
       this.envGain = this.ctx.createGain();
       this.envGain.connect(this.exteriorBus);
 
-      // Shared white noise buffer
-      const bufSize = this.ctx.sampleRate * 2;
+      // Dedicated PA Announcement Speaker Bus (warm voice presence + optional subtle station hall echo)
+      this.paBus = this.ctx.createGain();
+      this.paBus.gain.value = 0.95;
+      const paHp = this.ctx.createBiquadFilter();
+      paHp.type = 'highpass';
+      paHp.frequency.value = 165;
+      const paPresence = this.ctx.createBiquadFilter();
+      paPresence.type = 'peaking';
+      paPresence.frequency.value = 2600;
+      paPresence.Q.value = 1.1;
+      paPresence.gain.value = 2.6;
+      const paLp = this.ctx.createBiquadFilter();
+      paLp.type = 'lowpass';
+      paLp.frequency.value = 7400;
+
+      const paDelay = this.ctx.createDelay(0.5);
+      paDelay.delayTime.value = 0.14;
+      const paFeedback = this.ctx.createGain();
+      paFeedback.gain.value = 0.24;
+      this.paEchoGain = this.ctx.createGain();
+      this.paEchoGain.gain.value = 0.08;
+
+      this.paBus.connect(paHp);
+      paHp.connect(paPresence);
+      paPresence.connect(paLp);
+      paLp.connect(this.masterGain);
+      // Subtle station PA echo loop
+      paLp.connect(paDelay);
+      paDelay.connect(paFeedback);
+      paFeedback.connect(paDelay);
+      paDelay.connect(this.paEchoGain);
+      this.paEchoGain.connect(this.masterGain);
+
+      // Shared white/pinkish noise buffer (2.5s for richer crowd & wind textures)
+      const bufSize = Math.floor(this.ctx.sampleRate * 2.5);
       this.noiseBuffer = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
       const d = this.noiseBuffer.getChannelData(0);
-      for (let i = 0; i < bufSize; i++) d[i] = Math.random() * 2 - 1;
+      let b0 = 0;
+      let b1 = 0;
+      for (let i = 0; i < bufSize; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.992 * b0 + w * 0.08;
+        b1 = 0.96 * b1 + w * 0.18;
+        d[i] = THREE_CLAMP(w * 0.72 + b0 * 0.65 + b1 * 0.35, -1, 1);
+      }
+
+      // Dynamic Passenger Crowd Ambience Bus (multi-layer formant-filtered human murmur chatter!)
+      this.crowdGain = this.ctx.createGain();
+      this.crowdGain.gain.value = 0;
+      this.crowdFilter = this.ctx.createBiquadFilter();
+      this.crowdFilter.type = 'lowpass';
+      this.crowdFilter.frequency.value = 1600;
+      this.crowdFilter.Q.value = 0.5;
+
+      const crowdDelay = this.ctx.createDelay(0.4);
+      crowdDelay.delayTime.value = 0.11;
+      this.crowdEchoGain = this.ctx.createGain();
+      this.crowdEchoGain.gain.value = 0.05;
+
+      this.crowdGain.connect(this.crowdFilter);
+      this.crowdFilter.connect(this.masterGain);
+      this.crowdFilter.connect(crowdDelay);
+      crowdDelay.connect(this.crowdEchoGain);
+      this.crowdEchoGain.connect(this.masterGain);
+
+      // Three overlapping speech-band noise layers modulated gently by slow LFOs to simulate real crowd voices
+      const crowdBands = [
+        { freq: 340, q: 1.8, rate: 0.27, gain: 0.30 },  // Lower male chest murmur
+        { freq: 690, q: 2.1, rate: 0.41, gain: 0.34 },  // Mid vowel speech formant
+        { freq: 1320, q: 1.9, rate: 0.53, gain: 0.22 }, // Upper female / consonant chatter
+      ];
+      crowdBands.forEach((b) => {
+        if (!this.ctx || !this.noiseBuffer || !this.crowdGain) return;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        src.loop = true;
+        // Offset starting sample so layers never correlate
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = b.freq;
+        bp.Q.value = b.q;
+
+        const layerGain = this.ctx.createGain();
+        layerGain.gain.value = b.gain;
+
+        // Gentle speech-cadence LFO swelling the crowd murmur naturally
+        const lfo = this.ctx.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.value = b.rate;
+        const lfoDepth = this.ctx.createGain();
+        lfoDepth.gain.value = b.gain * 0.42;
+        lfo.connect(lfoDepth);
+        lfoDepth.connect(layerGain.gain);
+        lfo.start();
+        this.crowdMurmurOscs.push(lfo);
+
+        // Subtle vowel formant drift LFO
+        const fLfo = this.ctx.createOscillator();
+        fLfo.type = 'triangle';
+        fLfo.frequency.value = b.rate * 0.72;
+        const fDepth = this.ctx.createGain();
+        fDepth.gain.value = b.freq * 0.16;
+        fLfo.connect(fDepth);
+        fDepth.connect(bp.frequency);
+        fLfo.start();
+        this.crowdMurmurOscs.push(fLfo);
+
+        src.connect(bp);
+        bp.connect(layerGain);
+        layerGain.connect(this.crowdGain);
+        src.start(0, Math.random() * 1.8);
+      });
 
       // Multi-layer VVVF Traction Inverter
       this.invFilter = this.ctx.createBiquadFilter();
@@ -211,7 +357,7 @@ export class LrtAudioEngine {
       this.cityGain.connect(this.envGain);
       citySrc.start();
 
-      // Spatial AI companion LRT train bus (left parallel track!)
+      // Spatial AI companion LRT train bus (left parallel track)
       this.aiGain = this.ctx.createGain();
       this.aiGain.gain.value = 0;
       this.aiFilter = this.ctx.createBiquadFilter();
@@ -264,7 +410,6 @@ export class LrtAudioEngine {
     this.isInsideCabin = insideCabin;
     if (!this.ctx || !this.exteriorFilter || !this.exteriorBus || !this.acGain) return;
     const now = this.ctx.currentTime;
-    // Automatic cabin acoustic muffling: warm muted exterior inside cab, open crisp audio outside!
     this.exteriorFilter.frequency.setTargetAtTime(insideCabin ? 980 : 12000, now, 0.14);
     this.exteriorBus.gain.setTargetAtTime(
       (insideCabin ? 0.42 : 0.92) * this.settings.train,
@@ -277,17 +422,72 @@ export class LrtAudioEngine {
       0.18,
     );
     if (this.motorPanner) {
-      this.motorPanner.pan.setTargetAtTime(insideCabin ? 0 : Math.max(-0.85, Math.min(0.85, pan)), now, 0.1);
+      this.motorPanner.pan.setTargetAtTime(insideCabin ? 0 : THREE_CLAMP(pan, -0.85, 0.85), now, 0.1);
     }
+  }
+
+  /**
+   * Update spatial passenger crowd acoustics depending on camera location,
+   * whether train doors are open (boarding/alighting rush), station proximity, and crowd density.
+   */
+  public setCrowdAcousticState(
+    location: CrowdAcousticLocation,
+    boardingActive: boolean,
+    nearStationFactor: number,
+    crowdDensity: number,
+  ): void {
+    this.crowdLocation = location;
+    this.crowdBoardingActive = boardingActive;
+    this.crowdNearStation = THREE_CLAMP(nearStationFactor, 0, 1);
+    this.crowdDensity = THREE_CLAMP(crowdDensity, 0.15, 1);
+
+    if (!this.ctx || !this.crowdGain || !this.crowdFilter || !this.crowdEchoGain || !this.paEchoGain) return;
+    const now = this.ctx.currentTime;
+
+    let baseVol = 0.04;
+    let cutoff = 1100;
+    let crowdEcho = 0.04;
+    let paEcho = 0.05;
+
+    if (location === 'cab') {
+      baseVol = boardingActive ? 0.16 : 0.055;
+      cutoff = boardingActive ? 1450 : 880;
+      crowdEcho = boardingActive ? 0.12 : 0.03;
+      paEcho = 0.04;
+    } else if (location === 'interior') {
+      baseVol = boardingActive ? 0.34 : 0.16;
+      cutoff = boardingActive ? 2250 : 1550;
+      crowdEcho = boardingActive ? 0.16 : 0.06;
+      paEcho = 0.07;
+    } else if (location === 'station') {
+      baseVol = (boardingActive ? 0.48 : 0.30) * (0.35 + this.crowdNearStation * 0.65);
+      cutoff = boardingActive ? 2800 : 2100;
+      crowdEcho = 0.24;
+      paEcho = 0.22;
+    } else {
+      // Open viaduct far from stations
+      baseVol = 0.025 + this.crowdNearStation * 0.12;
+      cutoff = 950 + this.crowdNearStation * 900;
+      crowdEcho = 0.08 * this.crowdNearStation;
+      paEcho = 0.16 * this.crowdNearStation;
+    }
+
+    const scaled =
+      this.settings.muted ? 0 : baseVol * this.settings.environment * (0.55 + this.crowdDensity * 0.55);
+    this.crowdGain.gain.setTargetAtTime(scaled, now, 0.22);
+    this.crowdFilter.frequency.setTargetAtTime(cutoff, now, 0.2);
+    this.crowdEchoGain.gain.setTargetAtTime(crowdEcho, now, 0.22);
+    this.paEchoGain.gain.setTargetAtTime(paEcho, now, 0.22);
   }
 
   public applySettings(s: AudioSettings): void {
     this.settings = { ...s };
-    if (!this.ctx || !this.masterGain || !this.envGain || !this.exteriorBus) return;
+    if (!this.ctx || !this.masterGain || !this.envGain || !this.exteriorBus || !this.paBus) return;
     const now = this.ctx.currentTime;
     this.masterGain.gain.setTargetAtTime(s.muted ? 0 : s.master, now, 0.05);
     this.exteriorBus.gain.setTargetAtTime((this.isInsideCabin ? 0.42 : 0.92) * s.train, now, 0.05);
     this.envGain.gain.setTargetAtTime(s.environment * 0.52, now, 0.05);
+    this.paBus.gain.setTargetAtTime(s.muted ? 0 : 0.95 * s.announcements, now, 0.05);
   }
 
   public update(
@@ -303,14 +503,13 @@ export class LrtAudioEngine {
     const now = this.ctx.currentTime;
     const sr = Math.min(1, Math.abs(speedKmh) / 80);
 
-    // Distinct authentic VVVF Inverter modulation signatures!
+    // Distinct authentic VVVF Inverter modulation signatures
     if (this.invFund && this.invHarm1 && this.invHarm2 && this.invGain && this.invFilter) {
       if (this.trainId === 'jabodebek_inka') {
-        // Siemens-like multi-step gear switching harmonic progression
         let f = 140 + sr * 560;
         if (sr < 0.06) f = 92 + sr * 480;
-        else if (sr < 0.18) f = 128 + (sr - 0.06) * 1650; // Async-to-sync rising whine
-        else if (sr < 0.32) f = 326 + Math.floor((sr - 0.18) * 35) * 14; // Characteristic stepped pulses
+        else if (sr < 0.18) f = 128 + (sr - 0.06) * 1650;
+        else if (sr < 0.32) f = 326 + Math.floor((sr - 0.18) * 35) * 14;
         else f = 390 + (sr - 0.32) * 520;
 
         this.invFund.frequency.setTargetAtTime(f * 0.5, now, 0.04);
@@ -318,7 +517,6 @@ export class LrtAudioEngine {
         this.invHarm2.frequency.setTargetAtTime(f * 1.498, now, 0.04);
         this.invFilter.frequency.setTargetAtTime(280 + sr * 1800, now, 0.06);
       } else {
-        // Hyundai Rotem smooth melodic Korean traction sweep
         const f = 88 + Math.pow(sr, 0.85) * 610;
         this.invFund.frequency.setTargetAtTime(f * 0.65, now, 0.05);
         this.invHarm1.frequency.setTargetAtTime(f * 1.0, now, 0.05);
@@ -337,12 +535,23 @@ export class LrtAudioEngine {
       this.rollGain.gain.setTargetAtTime(sr * 0.28, now, 0.08);
     }
 
-    // Elevated concrete viaduct expansion joint rhythmic thumps (clack-thump!)
+    // Elevated concrete viaduct expansion joint rhythmic thumps
     if (speedKmh > 6) {
       this.jointAccum += (speedKmh / 3.6) * dt;
       if (this.jointAccum >= 18) {
         this.jointAccum = 0;
         this.playRailJointThump(sr);
+      }
+    }
+
+    // Subtle boarding/alighting passenger footstep & shuffle bursts when doors are open or on platform
+    if ((this.crowdBoardingActive || this.crowdLocation === 'station') && !this.settings.muted) {
+      this.footstepTimer -= dt;
+      if (this.footstepTimer <= 0) {
+        this.footstepTimer = this.crowdBoardingActive
+          ? 0.14 + Math.random() * 0.18
+          : 0.42 + Math.random() * 0.55;
+        this.playPassengerFootstep();
       }
     }
 
@@ -369,11 +578,31 @@ export class LrtAudioEngine {
     if (this.rainGain) this.rainGain.gain.setTargetAtTime(rainIntensity * 0.26, now, 0.2);
     if (this.cityGain) this.cityGain.gain.setTargetAtTime(0.05 + trafficScale * 0.12, now, 0.3);
 
-    // Multi-tone Indonesian door closing alert (authentic paired soft tone, not harsh single beep!)
+    // Multi-tone Indonesian door closing alert
     if (doorMoving && now - this.lastDoorWarn > 0.78) {
       this.lastDoorWarn = now;
-      this.playTonePair(this.trainId === 'jabodebek_inka' ? [880, 698] : [784, 622], 0.11, 0.085);
+      this.playTonePair(this.trainId === 'jabodebek_inka' ? [880, 698] : [784, 622], 0.11, 0.08);
     }
+  }
+
+  private playPassengerFootstep(): void {
+    if (!this.ctx || !this.noiseBuffer || !this.crowdGain) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 380 + Math.random() * 340;
+    f.Q.value = 1.6;
+    const g = this.ctx.createGain();
+    const vol = (this.crowdBoardingActive ? 0.22 : 0.11) * (0.6 + Math.random() * 0.5);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(vol, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    src.connect(f);
+    f.connect(g);
+    g.connect(this.crowdGain);
+    src.start(now, Math.random() * 1.5, 0.09);
   }
 
   private playRailJointThump(speedRatio: number): void {
@@ -430,10 +659,6 @@ export class LrtAudioEngine {
     });
   }
 
-  /**
-   * Realistic spatial audio for the companion LRT train moving on the left parallel track.
-   * Includes inverse-distance rolloff, stereo panning, air absorption, & real Doppler pitch shift!
-   */
   public updateAiTrainAudio(pan: number, distanceM: number, aiSpeedKmh: number, closingSpeedMs: number): void {
     if (!this.initialized || !this.ctx || this.ctx.state !== 'running') return;
     if (!this.aiGain || !this.aiFilter || !this.aiOsc || !this.aiRollFilter) return;
@@ -443,7 +668,6 @@ export class LrtAudioEngine {
     const atten = clampedDist > 165 ? 0 : Math.pow(Math.max(0, 1 - clampedDist / 165), 1.75);
     const sr = Math.min(1, Math.abs(aiSpeedKmh) / 80);
 
-    // Classic acoustic Doppler shift: c = 343 m/s
     const c = 343;
     const vRel = THREE_CLAMP(closingSpeedMs, -48, 48);
     const doppler = c / (c - vRel);
@@ -464,11 +688,6 @@ export class LrtAudioEngine {
     this.playHorn(pan, scale, true);
   }
 
-  /**
-   * Authentic multi-harmonic formant-filtered LRT air horn synthesis (no copyright recordings):
-   * - PT INKA (LRT Jabodebek): heavy 3-chime pneumatic chord (C#4 / F4 / G#4) with air blast transient + echo
-   * - Hyundai Rotem (LRT Jakarta): sharper 2-tone urban horn (A4 / C#5) with metallic horn-bell resonance
-   */
   public playHorn(pan = 0, gainScale = 1.0, isDistant = false): void {
     this.unlock();
     if (!this.ctx || !this.exteriorBus || this.settings.muted) return;
@@ -477,7 +696,7 @@ export class LrtAudioEngine {
     const hornBus = this.ctx.createGain();
     hornBus.gain.value = gainScale;
 
-    let dest: AudioNode = this.exteriorBus;
+    const dest: AudioNode = this.exteriorBus;
     if (this.ctx.createStereoPanner) {
       const sp = this.ctx.createStereoPanner();
       sp.pan.value = THREE_CLAMP(pan, -0.92, 0.92);
@@ -487,7 +706,6 @@ export class LrtAudioEngine {
       hornBus.connect(dest);
     }
 
-    // 1. Initial compressed-air valve burst transient
     if (this.noiseBuffer) {
       const air = this.ctx.createBufferSource();
       air.buffer = this.noiseBuffer;
@@ -506,17 +724,16 @@ export class LrtAudioEngine {
       air.stop(now + 0.16);
     }
 
-    // 2. Horn bell resonant chord synthesis with natural detuning
     const chord =
       this.trainId === 'jabodebek_inka'
         ? [
-            { f: 277.2, g: 0.22 }, // C#4 heavy chime
-            { f: 349.2, g: 0.19 }, // F4 mid chime
-            { f: 415.3, g: 0.15 }, // G#4 bright chime
+            { f: 277.2, g: 0.22 },
+            { f: 349.2, g: 0.19 },
+            { f: 415.3, g: 0.15 },
           ]
         : [
-            { f: 440.0, g: 0.2 },  // A4 crisp urban tone
-            { f: 554.4, g: 0.17 }, // C#5 bright upper tone
+            { f: 440.0, g: 0.2 },
+            { f: 554.4, g: 0.17 },
           ];
 
     const dur = isDistant ? 0.58 : 0.88;
@@ -538,7 +755,6 @@ export class LrtAudioEngine {
         masterVoice.gain.setValueAtTime(amp * level * 0.92, startTime + dur * 0.72);
         masterVoice.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
 
-        // Two slightly detuned oscillators recreate real brass-reed air horn beating!
         [-2.2, 1.8].forEach((det, idx) => {
           if (!this.ctx) return;
           const osc = this.ctx.createOscillator();
@@ -557,7 +773,6 @@ export class LrtAudioEngine {
       });
     };
 
-    // Main horn blast + soft elevated concrete viaduct urban echo tail!
     playBlast(now, 1.0, isDistant ? 1400 : 2400);
     if (!isDistant) {
       playBlast(now + 0.21, 0.22, 1150);
@@ -570,46 +785,183 @@ export class LrtAudioEngine {
     this.playTonePair(open ? [659, 880] : [784, 523], 0.14, 0.095);
   }
 
-  public playChimeAndAnnounce(text: string): void {
-    this.unlock();
-    if (this.settings.muted || this.settings.announcements <= 0.01) return;
-    const notes: [number, number, number] =
-      this.trainId === 'jabodebek_inka' ? [659, 523, 784] : [587, 740, 880];
-    notes.forEach((f, idx) => {
-      setTimeout(() => {
-        if (!this.ctx || !this.interiorBus) return;
-        const t = this.ctx.currentTime;
+  private playChime(): Promise<void> {
+    return new Promise((resolve) => {
+      if (!this.ctx || !this.paBus || this.settings.muted || this.settings.announcements <= 0.01) {
+        resolve();
+        return;
+      }
+      const notes: [number, number, number] =
+        this.trainId === 'jabodebek_inka' ? [659.25, 523.25, 783.99] : [587.33, 739.99, 880.0];
+      notes.forEach((f, idx) => {
+        if (!this.ctx || !this.paBus) return;
+        const start = this.ctx.currentTime + idx * 0.22;
         const osc = this.ctx.createOscillator();
+        const overtone = this.ctx.createOscillator();
         const g = this.ctx.createGain();
         osc.type = 'sine';
         osc.frequency.value = f;
-        g.gain.setValueAtTime(0.001, t);
-        g.gain.linearRampToValueAtTime(0.12 * this.settings.announcements, t + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
-        osc.connect(g);
-        g.connect(this.interiorBus);
-        osc.start(t);
-        osc.stop(t + 0.36);
-      }, idx * 210);
-    });
+        overtone.type = 'triangle';
+        overtone.frequency.value = f * 2;
+        const ovG = this.ctx.createGain();
+        ovG.gain.value = 0.18;
 
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      setTimeout(() => {
-        try {
-          window.speechSynthesis.cancel();
-          const utter = new SpeechSynthesisUtterance(text);
-          utter.lang = 'id-ID';
-          utter.rate = 0.97;
-          utter.pitch = 1.0;
-          utter.volume = Math.min(1, this.settings.master * this.settings.announcements);
-          const voices = window.speechSynthesis.getVoices();
-          const idVoice = voices.find((v) => v.lang.toLowerCase().startsWith('id'));
-          if (idVoice) utter.voice = idVoice;
-          window.speechSynthesis.speak(utter);
-        } catch {
-          // SpeechSynthesis unavailable
+        g.gain.setValueAtTime(0.001, start);
+        g.gain.linearRampToValueAtTime(0.16 * this.settings.announcements, start + 0.018);
+        g.gain.exponentialRampToValueAtTime(0.001, start + 0.42);
+        osc.connect(g);
+        overtone.connect(ovG);
+        ovG.connect(g);
+        g.connect(this.paBus);
+        osc.start(start);
+        overtone.start(start);
+        osc.stop(start + 0.45);
+        overtone.stop(start + 0.45);
+      });
+      window.setTimeout(resolve, 680);
+    });
+  }
+
+  private async fetchVoiceBuffer(text: string, style?: string): Promise<AudioBuffer | null> {
+    if (!this.ctx) return null;
+    const normalized = text.trim().replace(/\s+/g, ' ');
+    const cacheKey = `${style || 'default'}::${normalized}`;
+    const cached = this.paBufferCache.get(cacheKey);
+    if (cached) return cached;
+
+    // Even during cooldown, still hit /api/tts ONLY if we haven't already hit the server 429 cooldown
+    if (this.ttsRateLimitedUntil > Date.now()) {
+      return null;
+    }
+
+    const resp = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: normalized, style }),
+    });
+    if (!resp.ok) {
+      let errMsg = `Layanan pengumuman suara gagal (${resp.status}).`;
+      let retryAfterSeconds = 0;
+      try {
+        const body = (await resp.json()) as { error?: string; retryAfterSeconds?: number };
+        if (body?.error) errMsg = body.error;
+        if (typeof body?.retryAfterSeconds === 'number') retryAfterSeconds = body.retryAfterSeconds;
+      } catch {
+        // Ignore JSON parse failure
+      }
+      if (resp.status === 429) {
+        const headerRetry = Number(resp.headers.get('Retry-After') || 0);
+        const waitSec = retryAfterSeconds > 0 ? retryAfterSeconds : headerRetry > 0 ? headerRetry : 600;
+        this.ttsRateLimitedUntil = Date.now() + Math.min(waitSec, 24 * 3600) * 1000;
+        if (!this.rateLimitNotified) {
+          this.rateLimitNotified = true;
+          this.lastErrorReportedAt = Date.now();
+          this.onAnnouncementError?.(errMsg);
         }
-      }, 720);
+        return null;
+      }
+      throw new Error(errMsg);
+    }
+    // Reset rate-limit warning state if a subsequent request succeeds
+    this.rateLimitNotified = false;
+    const arrayBuf = await resp.arrayBuffer();
+    const audioBuf = await this.ctx.decodeAudioData(arrayBuf.slice(0));
+    if (this.paBufferCache.size > 60) {
+      const firstKey = this.paBufferCache.keys().next().value;
+      if (firstKey) this.paBufferCache.delete(firstKey);
+    }
+    this.paBufferCache.set(cacheKey, audioBuf);
+    return audioBuf;
+  }
+
+  /**
+   * Queue a natural Indonesian female PA announcement with LRT chime.
+   * Uses server-side Gemini 3.8 Flash Lite TTS — never robotic browser speechSynthesis!
+   */
+  public playChimeAndAnnounce(text: string, opts?: { priority?: boolean; withChime?: boolean; style?: string }): void {
+    this.unlock();
+    if (this.settings.muted || this.settings.announcements <= 0.01) return;
+
+    const item: QueuedAnnouncement = {
+      text,
+      style: opts?.style,
+      withChime: opts?.withChime !== false,
+    };
+
+    if (opts?.priority) {
+      this.announcementSeq += 1;
+      this.announcementQueue = [item];
+      if (this.paCurrentSource) {
+        try {
+          this.paCurrentSource.stop();
+        } catch {
+          // Already ended
+        }
+        this.paCurrentSource = null;
+      }
+      this.isSpeaking = false;
+    } else {
+      if (this.announcementQueue.length >= 3) this.announcementQueue.shift();
+      this.announcementQueue.push(item);
+    }
+
+    if (!this.isSpeaking) {
+      void this.drainAnnouncementQueue();
+    }
+  }
+
+  private async drainAnnouncementQueue(): Promise<void> {
+    if (this.isSpeaking) return;
+    const next = this.announcementQueue.shift();
+    if (!next) return;
+
+    this.isSpeaking = true;
+    const mySeq = this.announcementSeq;
+
+    try {
+      // Start fetching voice WAV in parallel with playing the LRT 3-tone chime!
+      const voicePromise = this.fetchVoiceBuffer(next.text, next.style).catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : 'Suara pengumuman belum tersedia.';
+        const nowMs = Date.now();
+        if (this.onAnnouncementError && nowMs - this.lastErrorReportedAt > 18000) {
+          this.lastErrorReportedAt = nowMs;
+          this.onAnnouncementError(msg);
+        }
+        return null;
+      });
+
+      if (next.withChime) {
+        await this.playChime();
+      }
+      if (mySeq !== this.announcementSeq) {
+        this.isSpeaking = false;
+        void this.drainAnnouncementQueue();
+        return;
+      }
+
+      const buf = await voicePromise;
+      if (buf && this.ctx && this.paBus && mySeq === this.announcementSeq && !this.settings.muted) {
+        await new Promise<void>((resolve) => {
+          if (!this.ctx || !this.paBus) {
+            resolve();
+            return;
+          }
+          const src = this.ctx.createBufferSource();
+          src.buffer = buf;
+          src.connect(this.paBus);
+          this.paCurrentSource = src;
+          src.onended = () => {
+            if (this.paCurrentSource === src) this.paCurrentSource = null;
+            resolve();
+          };
+          src.start();
+        });
+      }
+    } finally {
+      this.isSpeaking = false;
+      if (this.announcementQueue.length > 0) {
+        void this.drainAnnouncementQueue();
+      }
     }
   }
 
@@ -620,9 +972,24 @@ export class LrtAudioEngine {
 
   public dispose(): void {
     try {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
+      this.announcementSeq += 1;
+      this.announcementQueue = [];
+      if (this.paCurrentSource) {
+        try {
+          this.paCurrentSource.stop();
+        } catch {
+          // Ignore
+        }
+        this.paCurrentSource = null;
       }
+      this.crowdMurmurOscs.forEach((o) => {
+        try {
+          o.stop();
+        } catch {
+          // Ignore
+        }
+      });
+      this.crowdMurmurOscs = [];
       if (this.ctx) {
         void this.ctx.close();
         this.ctx = null;
