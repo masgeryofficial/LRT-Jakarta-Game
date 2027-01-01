@@ -26,45 +26,47 @@ export function PauseModal({
   onMainMenu,
 }: PauseModalProps) {
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/68 p-4">
-      <div className="w-full max-w-sm bg-[#0d1320] border border-white/14 rounded-lg p-6 space-y-4">
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/68 p-3 sm:p-4 pt-safe pb-safe">
+      <div className="w-full max-w-sm bg-[#0d1320] border border-white/14 rounded-lg p-4 sm:p-6 space-y-4 max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto scroll-touch">
         <div>
-          <h2 className="text-xl font-bold text-white">Simulasi Dijeda</h2>
-          <p className="text-xs text-slate-400 mt-1">Pilih tindakan untuk melanjutkan perjalanan.</p>
+          <h2 className="text-lg sm:text-xl font-bold text-white">Simulasi Dijeda</h2>
+          <p className="text-xs text-slate-400 mt-1">
+            Pilih tindakan untuk melanjutkan perjalanan.
+          </p>
         </div>
         <div className="space-y-2">
           <button
             onClick={onResume}
-            className="w-full flex items-center justify-center gap-2 py-3 text-sm font-bold text-white bg-red-600 hover:bg-red-500 rounded-md cursor-pointer"
+            className="w-full min-h-[46px] flex items-center justify-center gap-2 py-3 text-sm font-bold text-white bg-red-600 hover:bg-red-500 active:bg-red-700 rounded-md cursor-pointer"
           >
-            <Play className="w-4 h-4 fill-current" />
+            <Play className="w-4 h-4 fill-current shrink-0" />
             <span>Lanjutkan</span>
           </button>
           <button
             onClick={onSettings}
-            className="w-full py-2.5 text-sm font-semibold text-slate-200 bg-white/8 hover:bg-white/14 border border-white/12 rounded-md cursor-pointer"
+            className="w-full min-h-[44px] py-2.5 px-3 text-sm font-semibold text-slate-200 bg-white/8 hover:bg-white/14 border border-white/12 rounded-md cursor-pointer"
           >
             Pengaturan Grafis, Audio &amp; Cuaca
           </button>
           <button
             onClick={onFinishEarly}
-            className="w-full flex items-center justify-center gap-2 py-2.5 text-sm font-semibold text-emerald-300 bg-emerald-950/50 hover:bg-emerald-900/50 border border-emerald-500/30 rounded-md cursor-pointer"
+            className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-3 text-sm font-semibold text-emerald-300 bg-emerald-950/50 hover:bg-emerald-900/50 border border-emerald-500/30 rounded-md cursor-pointer"
           >
-            <CheckCircle2 className="w-4 h-4" />
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>Akhiri &amp; Lihat Hasil</span>
           </button>
           <button
             onClick={onRestart}
-            className="w-full flex items-center justify-center gap-2 py-2.5 text-sm font-semibold text-slate-200 bg-white/6 hover:bg-white/12 border border-white/10 rounded-md cursor-pointer"
+            className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-3 text-sm font-semibold text-slate-200 bg-white/6 hover:bg-white/12 border border-white/10 rounded-md cursor-pointer"
           >
-            <RotateCcw className="w-4 h-4" />
+            <RotateCcw className="w-4 h-4 shrink-0" />
             <span>Ulangi Perjalanan</span>
           </button>
           <button
             onClick={onMainMenu}
-            className="w-full flex items-center justify-center gap-2 py-2.5 text-sm font-semibold text-slate-400 hover:text-white rounded-md cursor-pointer"
+            className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-3 text-sm font-semibold text-slate-400 hover:text-white rounded-md cursor-pointer"
           >
-            <Home className="w-4 h-4" />
+            <Home className="w-4 h-4 shrink-0" />
             <span>Kembali ke Menu Utama</span>
           </button>
         </div>
@@ -103,13 +105,16 @@ export function SettingsModal({
   onClose,
 }: SettingsModalProps) {
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-4">
-      <div className="w-full max-w-lg bg-[#0d1320] border border-white/14 rounded-lg p-6 space-y-5 max-h-[88vh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b border-white/10 pb-3">
-          <h2 className="text-lg font-bold text-white">Pengaturan Simulator</h2>
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-3 sm:p-4 pt-safe pb-safe">
+      <div className="w-full max-w-lg bg-[#0d1320] border border-white/14 rounded-lg p-4 sm:p-6 space-y-4 sm:space-y-5 max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto scroll-touch">
+        <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+          <h2 className="text-base sm:text-lg font-bold text-white truncate">
+            Pengaturan Simulator
+          </h2>
           <button
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white rounded cursor-pointer"
+            aria-label="Tutup pengaturan"
+            className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-slate-400 hover:text-white rounded cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -118,12 +123,12 @@ export function SettingsModal({
         {/* Graphics Quality */}
         <div className="space-y-2">
           <div className="text-xs font-bold text-slate-300">Kualitas Grafis 4D</div>
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-2 min-[360px]:grid-cols-4 gap-1.5">
             {(['low', 'medium', 'high', 'ultra'] as GraphicsQuality[]).map((q) => (
               <button
                 key={q}
                 onClick={() => onChangeGraphics(q)}
-                className={`py-2 text-xs font-bold uppercase rounded border cursor-pointer ${
+                className={`min-h-[44px] sm:min-h-[38px] py-2 text-xs font-bold uppercase rounded border cursor-pointer ${
                   graphicsQuality === q
                     ? 'bg-red-600 text-white border-red-400'
                     : 'bg-white/6 text-slate-300 border-white/12 hover:bg-white/14'
@@ -133,7 +138,7 @@ export function SettingsModal({
               </button>
             ))}
           </div>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-slate-400 leading-snug">
             Menyesuaikan jarak pandang, bayangan dinamis, kepadatan lalu lintas, penumpang, dan hujan.
           </p>
         </div>
@@ -146,7 +151,7 @@ export function SettingsModal({
               <select
                 value={weather}
                 onChange={(e) => onChangeWeather(e.target.value as WeatherType)}
-                className="w-full px-3 py-2 text-xs font-semibold bg-[#131b2c] border border-white/14 rounded text-white"
+                className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 text-xs font-semibold bg-[#131b2c] border border-white/14 rounded text-white"
               >
                 {(Object.keys(WEATHER_LABELS) as WeatherType[]).map((w) => (
                   <option key={w} value={w}>
@@ -158,29 +163,36 @@ export function SettingsModal({
             <div className="space-y-1.5">
               <div className="text-xs font-bold text-slate-300 flex justify-between">
                 <span>Jam Simulasi</span>
-                <span className="font-mono text-amber-300">{formatClock(timeHour)}</span>
+                <span className="font-mono text-amber-300 tabular-nums">
+                  {formatClock(timeHour)}
+                </span>
               </div>
-              <input
-                type="range"
-                min={0}
-                max={23.75}
-                step={0.25}
-                value={timeHour}
-                onChange={(e) => onChangeTime(Number(e.target.value))}
-                className="sim-slider w-full mt-2"
-              />
+              <div className="min-h-[44px] sm:min-h-[38px] flex items-center">
+                <input
+                  type="range"
+                  min={0}
+                  max={23.75}
+                  step={0.25}
+                  value={timeHour}
+                  onChange={(e) => onChangeTime(Number(e.target.value))}
+                  aria-label="Jam simulasi"
+                  className="sim-slider w-full"
+                />
+              </div>
             </div>
           </div>
         )}
 
         {/* Audio Settings */}
         <div className="space-y-3 pt-2 border-t border-white/10">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold text-slate-300">Suara &amp; Audio</span>
             <button
               onClick={() => onChangeAudio({ ...audio, muted: !audio.muted })}
-              className={`px-3 py-1 text-[11px] font-bold rounded border cursor-pointer ${
-                audio.muted ? 'bg-red-950 border-red-500 text-red-200' : 'bg-white/8 border-white/14 text-slate-200'
+              className={`min-h-[38px] px-3 py-1.5 text-[11px] font-bold rounded border cursor-pointer whitespace-nowrap shrink-0 ${
+                audio.muted
+                  ? 'bg-red-950 border-red-500 text-red-200'
+                  : 'bg-white/8 border-white/14 text-slate-200'
               }`}
             >
               {audio.muted ? 'Suara Dibisukan' : 'Suara Aktif'}
@@ -195,22 +207,27 @@ export function SettingsModal({
             ] as Array<[keyof AudioSettings, string]>
           ).map(([key, label]) => (
             <div key={key} className="space-y-1">
-              <div className="flex justify-between text-[11px] text-slate-300">
+              <div className="flex justify-between gap-2 text-[11px] text-slate-300">
                 <span>{label}</span>
-                <span className="font-mono tabular-nums">{Math.round((audio[key] as number) * 100)}%</span>
+                <span className="font-mono tabular-nums shrink-0">
+                  {Math.round((audio[key] as number) * 100)}%
+                </span>
               </div>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={audio[key] as number}
-                onChange={(e) => onChangeAudio({ ...audio, [key]: Number(e.target.value) })}
-                className="sim-slider w-full"
-              />
+              <div className="py-1.5 flex items-center">
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={audio[key] as number}
+                  onChange={(e) => onChangeAudio({ ...audio, [key]: Number(e.target.value) })}
+                  aria-label={label}
+                  className="sim-slider w-full"
+                />
+              </div>
             </div>
           ))}
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-slate-400 leading-snug">
             Redaman akustik kabin otomatis aktif saat berada di dalam kereta (Kabin/Penumpang/Interior).
           </p>
         </div>
@@ -218,7 +235,7 @@ export function SettingsModal({
         {/* Control Settings */}
         <div className="space-y-3 pt-2 border-t border-white/10">
           <div className="text-xs font-bold text-slate-300">Kontrol PC &amp; Android</div>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-1 min-[380px]:grid-cols-3 gap-1.5">
             {(
               [
                 ['auto', 'Sentuh Otomatis'],
@@ -229,7 +246,7 @@ export function SettingsModal({
               <button
                 key={val}
                 onClick={() => onChangeControls({ ...controls, touchControls: val })}
-                className={`py-2 text-[11px] font-semibold rounded border cursor-pointer ${
+                className={`min-h-[42px] sm:min-h-[38px] py-2 px-2 text-[11px] font-semibold rounded border cursor-pointer ${
                   controls.touchControls === val
                     ? 'bg-red-600/80 text-white border-red-400'
                     : 'bg-white/6 text-slate-300 border-white/12'
@@ -239,29 +256,33 @@ export function SettingsModal({
               </button>
             ))}
           </div>
-          <label className="flex items-center justify-between text-xs text-slate-300 cursor-pointer">
+          <label className="flex items-center justify-between gap-3 min-h-[40px] text-xs text-slate-300 cursor-pointer">
             <span>Pengumuman stasiun otomatis</span>
             <input
               type="checkbox"
               checked={controls.autoAnnouncement}
-              onChange={(e) => onChangeControls({ ...controls, autoAnnouncement: e.target.checked })}
-              className="w-4 h-4 accent-red-600"
+              onChange={(e) =>
+                onChangeControls({ ...controls, autoAnnouncement: e.target.checked })
+              }
+              className="w-5 h-5 accent-red-600 shrink-0"
             />
           </label>
-          <label className="flex items-center justify-between text-xs text-slate-300 cursor-pointer">
+          <label className="flex items-center justify-between gap-3 min-h-[40px] text-xs text-slate-300 cursor-pointer">
             <span>Balik arah seret kamera</span>
             <input
               type="checkbox"
               checked={controls.invertCameraDrag}
-              onChange={(e) => onChangeControls({ ...controls, invertCameraDrag: e.target.checked })}
-              className="w-4 h-4 accent-red-600"
+              onChange={(e) =>
+                onChangeControls({ ...controls, invertCameraDrag: e.target.checked })
+              }
+              className="w-5 h-5 accent-red-600 shrink-0"
             />
           </label>
         </div>
 
         <button
           onClick={onClose}
-          className="w-full py-2.5 text-sm font-bold text-white bg-red-600 hover:bg-red-500 rounded-md cursor-pointer"
+          className="w-full min-h-[46px] py-2.5 text-sm font-bold text-white bg-red-600 hover:bg-red-500 active:bg-red-700 rounded-md cursor-pointer"
         >
           Simpan &amp; Tutup
         </button>
@@ -278,58 +299,74 @@ interface MissionResultModalProps {
 
 export function MissionResultModal({ result, onReplay, onMainMenu }: MissionResultModalProps) {
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4">
-      <div className="w-full max-w-md bg-[#0d1320] border border-white/14 rounded-lg p-6 space-y-5">
-        <div className="flex items-center justify-between border-b border-white/10 pb-3">
-          <div>
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-3 sm:p-4 pt-safe pb-safe">
+      <div className="w-full max-w-md bg-[#0d1320] border border-white/14 rounded-lg p-4 sm:p-6 space-y-4 sm:space-y-5 max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto scroll-touch">
+        <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
+          <div className="min-w-0">
             <div className="text-xs font-semibold text-amber-400">Hasil Perjalanan</div>
-            <h2 className="text-xl font-bold text-white">{result.routeName}</h2>
-            <p className="text-xs text-slate-400">
+            <h2 className="text-lg sm:text-xl font-bold text-white leading-tight break-words">
+              {result.routeName}
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
               {result.trainName} · {result.modeName}
             </p>
           </div>
-          <div className="text-center pl-4">
-            <div className="font-mono text-4xl font-extrabold text-amber-400">{result.grade}</div>
-            <div className="text-[11px] font-mono text-slate-300 tabular-nums">{result.score} poin</div>
+          <div className="text-center shrink-0 pl-2">
+            <div className="font-mono text-3xl sm:text-4xl font-extrabold text-amber-400 leading-none">
+              {result.grade}
+            </div>
+            <div className="text-[11px] font-mono text-slate-300 tabular-nums mt-1">
+              {result.score} poin
+            </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 text-xs tabular-nums">
-          <div className="bg-white/4 border border-white/8 rounded p-3">
-            <div className="text-slate-400">Stasiun Dilayani</div>
-            <div className="font-mono text-lg font-bold text-white">{result.stopsCompleted}</div>
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 text-xs tabular-nums">
+          <div className="bg-white/4 border border-white/8 rounded p-2.5 sm:p-3">
+            <div className="text-[11px] text-slate-400">Stasiun Dilayani</div>
+            <div className="font-mono text-base sm:text-lg font-bold text-white">
+              {result.stopsCompleted}
+            </div>
           </div>
-          <div className="bg-white/4 border border-white/8 rounded p-3">
-            <div className="text-slate-400">Rata-rata Deviasi Henti</div>
-            <div className="font-mono text-lg font-bold text-white">{result.avgStopErrorMeters} m</div>
+          <div className="bg-white/4 border border-white/8 rounded p-2.5 sm:p-3">
+            <div className="text-[11px] text-slate-400">Rata-rata Deviasi</div>
+            <div className="font-mono text-base sm:text-lg font-bold text-white">
+              {result.avgStopErrorMeters} m
+            </div>
           </div>
-          <div className="bg-white/4 border border-white/8 rounded p-3">
-            <div className="text-slate-400">Kenyamanan</div>
-            <div className="font-mono text-lg font-bold text-emerald-400">{result.comfortRating}%</div>
+          <div className="bg-white/4 border border-white/8 rounded p-2.5 sm:p-3">
+            <div className="text-[11px] text-slate-400">Kenyamanan</div>
+            <div className="font-mono text-base sm:text-lg font-bold text-emerald-400">
+              {result.comfortRating}%
+            </div>
           </div>
-          <div className="bg-white/4 border border-white/8 rounded p-3">
-            <div className="text-slate-400">Pelanggaran Kecepatan</div>
-            <div className="font-mono text-lg font-bold text-amber-300">{result.overspeedEvents}x</div>
+          <div className="bg-white/4 border border-white/8 rounded p-2.5 sm:p-3">
+            <div className="text-[11px] text-slate-400">Pelanggaran Kec.</div>
+            <div className="font-mono text-base sm:text-lg font-bold text-amber-300">
+              {result.overspeedEvents}x
+            </div>
           </div>
         </div>
 
         {result.badgeUnlocked && (
-          <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-amber-500/12 border border-amber-500/35 rounded-md text-xs text-amber-200">
+          <div className="flex items-center gap-2.5 px-3 py-2.5 bg-amber-500/12 border border-amber-500/35 rounded-md text-xs text-amber-200">
             <Award className="w-4 h-4 shrink-0" />
-            <span>Lencana baru diraih: <strong>{result.badgeUnlocked}</strong></span>
+            <span>
+              Lencana baru diraih: <strong>{result.badgeUnlocked}</strong>
+            </span>
           </div>
         )}
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-col min-[360px]:flex-row items-stretch min-[360px]:items-center gap-2.5">
           <button
             onClick={onReplay}
-            className="flex-1 py-3 text-sm font-bold text-white bg-red-600 hover:bg-red-500 rounded-md cursor-pointer"
+            className="flex-1 min-h-[46px] py-3 text-sm font-bold text-white bg-red-600 hover:bg-red-500 active:bg-red-700 rounded-md cursor-pointer"
           >
             Main Lagi
           </button>
           <button
             onClick={onMainMenu}
-            className="flex-1 py-3 text-sm font-semibold text-slate-200 bg-white/8 hover:bg-white/14 border border-white/12 rounded-md cursor-pointer"
+            className="flex-1 min-h-[46px] py-3 text-sm font-semibold text-slate-200 bg-white/8 hover:bg-white/14 border border-white/12 rounded-md cursor-pointer"
           >
             Menu Utama
           </button>
@@ -346,28 +383,41 @@ interface RouteMapModalProps {
   onClose: () => void;
 }
 
-export function RouteMapModal({ route, currentStationName, nextStationName, onClose }: RouteMapModalProps) {
+export function RouteMapModal({
+  route,
+  currentStationName,
+  nextStationName,
+  onClose,
+}: RouteMapModalProps) {
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-md bg-[#0d1320] border border-white/14 rounded-lg p-5 space-y-4 max-h-[84vh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-          <div>
-            <h2 className="text-base font-bold text-white">Peta Jalur: {route.shortName}</h2>
-            <p className="text-[11px] text-slate-400">{route.stations.length} stasiun terhubung dua arah</p>
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-3 sm:p-4 pt-safe pb-safe">
+      <div className="w-full max-w-md bg-[#0d1320] border border-white/14 rounded-lg p-4 sm:p-5 space-y-3 sm:space-y-4 max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex flex-col">
+        <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5 shrink-0">
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-bold text-white truncate">
+              Peta Jalur: {route.shortName}
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              {route.stations.length} stasiun terhubung dua arah
+            </p>
           </div>
-          <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-white cursor-pointer">
+          <button
+            onClick={onClose}
+            aria-label="Tutup peta jalur"
+            className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-slate-400 hover:text-white cursor-pointer shrink-0"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="space-y-1.5">
+        <div className="space-y-1.5 overflow-y-auto scroll-touch pr-0.5 flex-1 min-h-0">
           {route.stations.map((st, idx) => {
             const isHere = st.name === currentStationName;
             const isNext = st.name === nextStationName && !isHere;
             return (
               <div
                 key={st.id}
-                className={`flex items-center justify-between px-3 py-2 rounded border text-xs ${
+                className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded border text-xs ${
                   isHere
                     ? 'bg-red-600/25 border-red-500 text-white'
                     : isNext
@@ -375,20 +425,24 @@ export function RouteMapModal({ route, currentStationName, nextStationName, onCl
                       : 'bg-white/3 border-white/8 text-slate-300'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
-                  <span className="font-mono text-[11px] text-slate-400 w-5">{idx + 1}.</span>
-                  <div>
-                    <div className="font-semibold">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="font-mono text-[11px] text-slate-400 w-5 shrink-0">
+                    {idx + 1}.
+                  </span>
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">
                       {st.name}
                       {isHere && ' (Posisi Anda)'}
                       {isNext && ' (Berikutnya)'}
                     </div>
-                    <div className="text-[10px] text-slate-400">
-                      {st.isExpansion ? 'Skenario Ekspansi Masa Depan' : `${st.realKm.toFixed(1)} km · Batas ${st.segmentSpeedLimit} km/j`}
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {st.isExpansion
+                        ? 'Skenario Ekspansi Masa Depan'
+                        : `${st.realKm.toFixed(1)} km · Batas ${st.segmentSpeedLimit} km/j`}
                     </div>
                   </div>
                 </div>
-                <span className="font-mono text-[11px] text-slate-400">{st.code}</span>
+                <span className="font-mono text-[11px] text-slate-400 shrink-0">{st.code}</span>
               </div>
             );
           })}

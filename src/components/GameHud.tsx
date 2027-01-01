@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   Camera,
   ChevronDown,
@@ -11,6 +12,9 @@ import {
   ArrowLeftRight,
   OctagonAlert,
   CloudRain,
+  SlidersHorizontal,
+  X,
+  EyeOff,
 } from 'lucide-react';
 import {
   CAMERA_LABELS,
@@ -50,6 +54,8 @@ const CAMERA_ORDER: CameraMode[] = [
   'free',
 ];
 
+const NOTCH_VALUES = [-4, -3, -2, -1, 0, 1, 2, 3, 4];
+
 export function GameHud({
   telemetry,
   dockCollapsed,
@@ -69,12 +75,21 @@ export function GameHud({
   onOpenPause,
   onOpenMap,
 }: GameHudProps) {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
   const signalColor =
     telemetry.signalAspect === 'green'
       ? 'text-emerald-400'
       : telemetry.signalAspect === 'yellow'
         ? 'text-amber-400'
         : 'text-red-400';
+
+  const signalText =
+    telemetry.signalAspect === 'green'
+      ? 'HIJAU'
+      : telemetry.signalAspect === 'yellow'
+        ? 'KUNING'
+        : 'MERAH';
 
   const notchLabel = telemetry.emergencyBrake
     ? 'EB'
@@ -84,311 +99,632 @@ export function GameHud({
         ? `B${Math.abs(telemetry.notch)}`
         : 'N';
 
+  const doorShortLabel =
+    telemetry.doorState === 'open'
+      ? 'Tutup'
+      : telemetry.doorState === 'opening'
+        ? 'Buka...'
+        : telemetry.doorState === 'closing'
+          ? 'Tutup...'
+          : 'Pintu';
+
+  const doorFullLabel =
+    telemetry.doorState === 'open'
+      ? 'Tutup Pintu'
+      : telemetry.doorState === 'opening'
+        ? 'Membuka...'
+        : telemetry.doorState === 'closing'
+          ? 'Menutup...'
+          : 'Buka Pintu';
+
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between">
-      {/* Minimal Top Status Bar */}
-      <div className="flex items-start justify-between gap-2 p-3 md:p-4">
-        {/* Top-Left: Next Station & Route Context */}
-        <div className="pointer-events-auto bg-[#0b0f18]/86 border border-white/12 rounded-md px-3.5 py-2 flex items-center gap-4 text-xs">
-          <div>
-            <div className="text-[10px] text-slate-400 font-medium">
-              {telemetry.atStationIndex >= 0 ? 'Sedang di Stasiun' : 'Stasiun Berikutnya'}
-              {telemetry.nextStationIsExpansion ? ' · Ekspansi' : ''}
-            </div>
-            <div className="font-bold text-white text-sm leading-tight">
-              {telemetry.atStationIndex >= 0 ? telemetry.currentStationName : telemetry.nextStationName}
-            </div>
-          </div>
-          <div className="h-7 w-px bg-white/12 hidden sm:block" />
-          <div className="hidden sm:block tabular-nums">
-            <div className="text-[10px] text-slate-400">Jarak · Jalur {telemetry.trackLine}</div>
-            <div className="font-mono font-semibold text-amber-300">
-              {telemetry.atStationIndex >= 0
-                ? `${Math.abs(telemetry.stationAlignmentMeters).toFixed(1)} m henti`
-                : `${telemetry.distanceToNextMeters} m`}
-            </div>
-          </div>
-          <div className="h-7 w-px bg-white/12 hidden md:block" />
-          <div className="hidden md:block">
-            <div className="text-[10px] text-slate-400">Sinyal · Kemiringan</div>
-            <div className={`font-mono font-semibold ${signalColor}`}>
-              {telemetry.signalAspect === 'green' ? 'HIJAU' : telemetry.signalAspect === 'yellow' ? 'KUNING' : 'MERAH'}
-              <span className="text-slate-400 ml-2">{telemetry.gradientPercent.toFixed(1)}%</span>
-            </div>
-          </div>
-          {telemetry.atStationIndex >= 0 && (
-            <>
-              <div className="h-7 w-px bg-white/12 hidden lg:block" />
-              <div className="hidden lg:block">
-                <div className="text-[10px] text-slate-400">Pintu PSD</div>
-                <div className={`font-mono font-semibold ${telemetry.psdAligned ? 'text-emerald-400' : 'text-amber-400'}`}>
-                  {telemetry.psdAligned ? 'SEJAJAR' : 'GESER'}
-                </div>
+    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between w-full max-w-[100vw] h-[100dvh] overflow-hidden">
+      {/* Top Region: Status Bar + Non-overlapping Stacked Alerts */}
+      <div className="flex flex-col shrink-0">
+        {/* Minimal Top Status Bar */}
+        <div className="flex items-start justify-between gap-2 px-2.5 sm:px-4 pt-safe landscape-short-compact">
+          {/* Top-Left: Next Station & Route Context */}
+          <div className="pointer-events-auto min-w-0 max-w-[calc(100%-104px)] sm:max-w-none bg-[#0b0f18]/88 border border-white/12 rounded-md px-2.5 sm:px-3.5 py-1.5 sm:py-2 flex items-center gap-3 sm:gap-4 text-xs">
+            <div className="min-w-0">
+              <div className="text-[10px] text-slate-400 font-medium truncate">
+                {telemetry.atStationIndex >= 0 ? 'Stasiun' : 'Berikutnya'}
+                {telemetry.nextStationIsExpansion ? ' · Ekspansi' : ''}
               </div>
-            </>
-          )}
-          {telemetry.aiTrainMode !== 'away' && (
-            <>
-              <div className="h-7 w-px bg-white/12 hidden lg:block" />
-              <div className="hidden lg:block tabular-nums">
-                <div className="text-[10px] text-slate-400">LRT Jalur Kiri</div>
-                <div className="font-mono font-semibold text-sky-300">
-                  {telemetry.aiTrainMode === 'oncoming' ? 'Papasan' : 'Damping'} · {telemetry.aiTrainDistanceM}m
-                </div>
+              <div className="font-bold text-white text-xs sm:text-sm leading-tight truncate">
+                {telemetry.atStationIndex >= 0
+                  ? telemetry.currentStationName
+                  : telemetry.nextStationName}
               </div>
-            </>
-          )}
+              {/* Compact mobile inline telemetry row */}
+              <div className="sm:hidden flex items-center gap-1.5 text-[10px] font-mono tabular-nums mt-0.5 truncate">
+                <span className="text-amber-300 font-semibold">
+                  {telemetry.atStationIndex >= 0
+                    ? `${Math.abs(telemetry.stationAlignmentMeters).toFixed(1)}m`
+                    : `${telemetry.distanceToNextMeters}m`}
+                </span>
+                <span className="text-slate-600">·</span>
+                <span className={`font-semibold ${signalColor}`}>{signalText}</span>
+                {telemetry.atStationIndex >= 0 && (
+                  <>
+                    <span className="text-slate-600">·</span>
+                    <span className={telemetry.psdAligned ? 'text-emerald-400' : 'text-amber-400'}>
+                      {telemetry.psdAligned ? 'PSD OK' : 'GESER'}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="h-7 w-px bg-white/12 hidden sm:block shrink-0" />
+            <div className="hidden sm:block tabular-nums shrink-0">
+              <div className="text-[10px] text-slate-400">Jarak · Jalur {telemetry.trackLine}</div>
+              <div className="font-mono font-semibold text-amber-300">
+                {telemetry.atStationIndex >= 0
+                  ? `${Math.abs(telemetry.stationAlignmentMeters).toFixed(1)} m henti`
+                  : `${telemetry.distanceToNextMeters} m`}
+              </div>
+            </div>
+
+            <div className="h-7 w-px bg-white/12 hidden md:block shrink-0" />
+            <div className="hidden md:block shrink-0">
+              <div className="text-[10px] text-slate-400">Sinyal · Kemiringan</div>
+              <div className={`font-mono font-semibold ${signalColor}`}>
+                {signalText}
+                <span className="text-slate-400 ml-2">{telemetry.gradientPercent.toFixed(1)}%</span>
+              </div>
+            </div>
+
+            {telemetry.atStationIndex >= 0 && (
+              <>
+                <div className="h-7 w-px bg-white/12 hidden lg:block shrink-0" />
+                <div className="hidden lg:block shrink-0">
+                  <div className="text-[10px] text-slate-400">Pintu PSD</div>
+                  <div
+                    className={`font-mono font-semibold ${
+                      telemetry.psdAligned ? 'text-emerald-400' : 'text-amber-400'
+                    }`}
+                  >
+                    {telemetry.psdAligned ? 'SEJAJAR' : 'GESER'}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {telemetry.aiTrainMode !== 'away' && (
+              <>
+                <div className="h-7 w-px bg-white/12 hidden xl:block shrink-0" />
+                <div className="hidden xl:block tabular-nums shrink-0">
+                  <div className="text-[10px] text-slate-400">LRT Jalur Kiri</div>
+                  <div className="font-mono font-semibold text-sky-300">
+                    {telemetry.aiTrainMode === 'oncoming' ? 'Papasan' : 'Damping'} ·{' '}
+                    {telemetry.aiTrainDistanceM}m
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Top-Right: Clock, Weather, Map & Pause */}
+          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+            <div className="hidden sm:flex items-center gap-2 bg-[#0b0f18]/88 border border-white/12 rounded-md px-3 py-2 text-xs tabular-nums min-h-[40px]">
+              <span className="font-mono font-bold text-white">{telemetry.formattedTime}</span>
+              <span className="text-slate-500">·</span>
+              <span className="text-slate-300">{WEATHER_LABELS[telemetry.weather]}</span>
+              <span className="text-slate-500 hidden lg:inline">·</span>
+              <span className="text-slate-300 hidden lg:inline">
+                {telemetry.passengersOnBoard} pnp
+              </span>
+            </div>
+            <button
+              onClick={onOpenMap}
+              title="Peta Jalur"
+              aria-label="Peta Jalur"
+              className="bg-[#0b0f18]/88 hover:bg-white/12 active:bg-white/20 border border-white/12 rounded-md text-slate-200 cursor-pointer min-w-[44px] min-h-[44px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center"
+            >
+              <MapIcon className="w-4 h-4" />
+            </button>
+            <button
+              onClick={onOpenPause}
+              title="Jeda"
+              aria-label="Jeda permainan"
+              className="bg-[#0b0f18]/88 hover:bg-white/12 active:bg-white/20 border border-white/12 rounded-md text-slate-200 cursor-pointer min-w-[44px] min-h-[44px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center"
+            >
+              <Pause className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        {/* Top-Right: Clock, Weather, Map & Pause */}
-        <div className="pointer-events-auto flex items-center gap-1.5">
-          <div className="hidden sm:flex items-center gap-2 bg-[#0b0f18]/86 border border-white/12 rounded-md px-3 py-2 text-xs tabular-nums">
-            <span className="font-mono font-bold text-white">{telemetry.formattedTime}</span>
-            <span className="text-slate-500">·</span>
-            <span className="text-slate-300">{WEATHER_LABELS[telemetry.weather]}</span>
-            <span className="text-slate-500 hidden lg:inline">·</span>
-            <span className="text-slate-300 hidden lg:inline">{telemetry.passengersOnBoard} pnp</span>
+        {/* Stacked Alerts & Overspeed Warning (auto-wrap, zero overflow, zero overlap) */}
+        {(telemetry.activeAlert || telemetry.overspeed) && (
+          <div className="w-full px-2.5 sm:px-4 mt-1.5 flex flex-col items-center gap-1.5 pointer-events-none">
+            {telemetry.activeAlert && (
+              <div
+                className={`max-w-[min(100%,34rem)] px-3 sm:px-4 py-1.5 sm:py-2 rounded-md text-[11px] sm:text-xs font-bold border text-center leading-snug break-words ${
+                  telemetry.activeAlertLevel === 'danger'
+                    ? 'bg-red-950/94 border-red-500 text-red-200'
+                    : telemetry.activeAlertLevel === 'warning'
+                      ? 'bg-amber-950/94 border-amber-500 text-amber-200'
+                      : telemetry.activeAlertLevel === 'success'
+                        ? 'bg-emerald-950/94 border-emerald-500 text-emerald-200'
+                        : 'bg-[#0b0f18]/94 border-white/20 text-slate-100'
+                }`}
+              >
+                {telemetry.activeAlert}
+              </div>
+            )}
+            {telemetry.overspeed && (
+              <div className="max-w-[min(100%,28rem)] px-3 py-1 bg-amber-500/95 text-black text-[11px] sm:text-xs font-extrabold rounded-md text-center">
+                PERINGATAN: MELEBIHI BATAS {telemetry.speedLimitKmh} KM/J
+              </div>
+            )}
           </div>
-          <button
-            onClick={onOpenMap}
-            title="Peta Jalur"
-            className="p-2.5 bg-[#0b0f18]/86 hover:bg-white/12 border border-white/12 rounded-md text-slate-200 cursor-pointer min-w-[40px] min-h-[40px] flex items-center justify-center"
-          >
-            <MapIcon className="w-4 h-4" />
-          </button>
-          <button
-            onClick={onOpenPause}
-            title="Jeda"
-            className="p-2.5 bg-[#0b0f18]/86 hover:bg-white/12 border border-white/12 rounded-md text-slate-200 cursor-pointer min-w-[40px] min-h-[40px] flex items-center justify-center"
-          >
-            <Pause className="w-4 h-4" />
-          </button>
-        </div>
+        )}
       </div>
 
-      {/* Transient Alert Banner (Top Center, non-blocking) */}
-      {telemetry.activeAlert && (
-        <div className="fixed top-16 md:top-20 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
-          <div
-            className={`px-4 py-2 rounded-md text-xs font-bold border whitespace-nowrap ${
-              telemetry.activeAlertLevel === 'danger'
-                ? 'bg-red-950/92 border-red-500 text-red-200'
-                : telemetry.activeAlertLevel === 'warning'
-                  ? 'bg-amber-950/92 border-amber-500 text-amber-200'
-                  : telemetry.activeAlertLevel === 'success'
-                    ? 'bg-emerald-950/92 border-emerald-500 text-emerald-200'
-                    : 'bg-[#0b0f18]/92 border-white/20 text-slate-100'
-            }`}
-          >
-            {telemetry.activeAlert}
-          </div>
-        </div>
-      )}
-
-      {/* Overspeed Warning Corner Flag */}
-      {telemetry.overspeed && (
-        <div className="fixed top-28 left-1/2 -translate-x-1/2 pointer-events-none">
-          <div className="px-3.5 py-1.5 bg-amber-600/95 text-black text-xs font-extrabold rounded-md">
-            PERINGATAN: MELEBIHI BATAS {telemetry.speedLimitKmh} KM/J
-          </div>
-        </div>
-      )}
-
-      {/* Android Left/Right Quick Touch Levers (Optional / Responsive) */}
+      {/* Desktop Optional Quick Touch Levers (only when explicitly enabled on lg+) */}
       {showTouchControls && !dockCollapsed && (
-        <div className="fixed left-3 bottom-32 md:bottom-28 pointer-events-auto flex flex-col gap-1.5">
+        <div className="hidden lg:flex fixed left-4 bottom-32 pointer-events-auto flex-col gap-1.5">
           <button
             onClick={() => onStepNotch(1)}
-            className="w-12 h-12 rounded-md bg-emerald-700/88 active:bg-emerald-600 border border-white/20 text-white text-xs font-extrabold flex flex-col items-center justify-center cursor-pointer"
+            aria-label="Tambah daya"
+            className="w-12 h-12 rounded-md bg-emerald-700/90 active:bg-emerald-600 border border-white/20 text-white text-xs font-extrabold flex items-center justify-center cursor-pointer"
           >
-            <span>+P</span>
+            +P
           </button>
           <div className="w-12 py-1 text-center bg-[#0b0f18]/90 border border-white/15 rounded font-mono text-xs font-bold text-white">
             {notchLabel}
           </div>
           <button
             onClick={() => onStepNotch(-1)}
-            className="w-12 h-12 rounded-md bg-amber-700/88 active:bg-amber-600 border border-white/20 text-white text-xs font-extrabold flex flex-col items-center justify-center cursor-pointer"
+            aria-label="Tambah rem"
+            className="w-12 h-12 rounded-md bg-amber-700/90 active:bg-amber-600 border border-white/20 text-white text-xs font-extrabold flex items-center justify-center cursor-pointer"
           >
-            <span>-B</span>
+            -B
           </button>
         </div>
       )}
 
-      {/* Collapsible Unified Bottom Control Dock (Cinema Mode toggle H) */}
-      <div className="flex flex-col items-center pb-2.5 md:pb-4 px-2">
-        <button
-          onClick={onToggleDock}
-          className="pointer-events-auto mb-1 px-3 py-1 bg-[#0b0f18]/86 hover:bg-[#141c2c] border border-white/12 rounded-t-md text-[11px] font-medium text-slate-300 flex items-center gap-1 cursor-pointer"
-        >
-          {dockCollapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          <span>{dockCollapsed ? 'Tampilkan Kontrol (H)' : 'Sembunyikan Kontrol (H)'}</span>
-        </button>
-
-        {!dockCollapsed && (
-          <div className="pointer-events-auto w-full max-w-[980px] bg-[#0b0f18]/90 border border-white/14 rounded-lg px-3 py-2.5 space-y-2">
-            {/* Row 1: Speedometer + Stepped Master Controller + E-Brake + ATO */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              {/* Digital Speedometer */}
-              <div className="flex items-baseline gap-2.5 pr-3 border-r border-white/12 tabular-nums">
-                <span
-                  className={`font-mono text-3xl font-bold leading-none ${
-                    telemetry.overspeed ? 'text-amber-400' : 'text-white'
-                  }`}
-                >
-                  {Math.round(telemetry.speedKmh).toString().padStart(2, '0')}
-                </span>
-                <div className="text-[10px] leading-tight">
-                  <div className="text-slate-400">KM/J</div>
-                  <div className="font-mono text-amber-300 font-semibold">BATAS {telemetry.speedLimitKmh}</div>
-                </div>
-              </div>
-
-              {/* Stepped Master Controller Notch Buttons (-4..+4) */}
-              <div className="flex items-center gap-1 overflow-x-auto">
-                {[-4, -3, -2, -1, 0, 1, 2, 3, 4].map((n) => {
-                  const active = !telemetry.emergencyBrake && telemetry.notch === n;
-                  const label = n > 0 ? `P${n}` : n < 0 ? `B${Math.abs(n)}` : 'N';
-                  const activeStyle =
-                    n > 0
-                      ? 'bg-emerald-600 text-white border-emerald-400'
-                      : n < 0
-                        ? 'bg-amber-600 text-white border-amber-400'
-                        : 'bg-slate-200 text-slate-900 border-white';
-                  return (
+      {/* Bottom Region: Mobile Compact Core Bar + Drawer (< lg) & Full Desktop Dock (lg+) */}
+      <div className="flex flex-col items-center px-2 sm:px-3 pb-safe landscape-short-compact shrink-0 w-full">
+        {/* Collapsed HUD Restore Button */}
+        {dockCollapsed ? (
+          <button
+            onClick={() => {
+              onToggleDock();
+              setDrawerOpen(false);
+            }}
+            className="pointer-events-auto min-h-[40px] px-4 py-1.5 bg-[#0b0f18]/90 hover:bg-[#141c2c] border border-white/14 rounded-md text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer"
+          >
+            <ChevronUp className="w-4 h-4" />
+            <span>
+              Tampilkan Kontrol<span className="hidden lg:inline"> (H)</span>
+            </span>
+          </button>
+        ) : (
+          <>
+            {/* ========== MOBILE & TABLET (< lg): Compact Core Bar + Slide-up Secondary Drawer ========== */}
+            <div className="lg:hidden pointer-events-auto w-full max-w-[680px] flex flex-col gap-1.5">
+              {/* Collapsible Secondary Action Drawer */}
+              {drawerOpen && (
+                <div className="w-full bg-[#0b0f18]/96 border border-white/16 rounded-lg p-3 space-y-2.5 max-h-[54dvh] overflow-y-auto scroll-touch">
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10">
+                    <div className="text-xs font-bold text-white">Panel Tambahan &amp; Kamera</div>
                     <button
-                      key={n}
-                      onClick={() => onSetNotch(n)}
-                      className={`min-w-[34px] h-9 px-1.5 text-[11px] font-mono font-bold rounded border cursor-pointer transition-colors ${
-                        active ? activeStyle : 'bg-white/6 text-slate-300 border-white/10 hover:bg-white/14'
+                      onClick={() => setDrawerOpen(false)}
+                      aria-label="Tutup panel tambahan"
+                      className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 active:text-white rounded border border-white/10 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Full Notch Quick Select (-4..+4) */}
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-semibold text-slate-400">
+                      Pilih Tuas Daya / Rem
+                    </div>
+                    <div className="grid grid-cols-5 min-[380px]:grid-cols-9 gap-1.5 min-[380px]:gap-1">
+                      {NOTCH_VALUES.map((n) => {
+                        const active = !telemetry.emergencyBrake && telemetry.notch === n;
+                        const label = n > 0 ? `P${n}` : n < 0 ? `B${Math.abs(n)}` : 'N';
+                        const activeStyle =
+                          n > 0
+                            ? 'bg-emerald-600 text-white border-emerald-400'
+                            : n < 0
+                              ? 'bg-amber-600 text-white border-amber-400'
+                              : 'bg-slate-200 text-slate-900 border-white';
+                        return (
+                          <button
+                            key={n}
+                            onClick={() => onSetNotch(n)}
+                            className={`min-h-[38px] text-[10px] font-mono font-bold rounded border cursor-pointer ${
+                              active
+                                ? activeStyle
+                                : 'bg-white/6 text-slate-300 border-white/10 active:bg-white/18'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Secondary Operational Buttons */}
+                  <div className="grid grid-cols-2 min-[380px]:grid-cols-4 gap-1.5">
+                    <button
+                      onClick={onToggleAto}
+                      className={`min-h-[42px] px-2 text-[11px] font-bold rounded border cursor-pointer flex items-center justify-center ${
+                        telemetry.drivingMode === 'ato'
+                          ? 'bg-emerald-700 text-white border-emerald-400'
+                          : 'bg-white/8 text-slate-200 border-white/14'
                       }`}
                     >
-                      {label}
+                      {telemetry.drivingMode === 'ato' ? 'ATO GoA3' : 'Manual'}
                     </button>
-                  );
-                })}
-              </div>
 
-              {/* Emergency Brake & ATO Mode Toggle */}
-              <div className="flex items-center gap-1.5">
-                <button
-                  onClick={onEmergencyBrake}
-                  className={`flex items-center gap-1.5 h-9 px-3 text-xs font-extrabold rounded border cursor-pointer whitespace-nowrap ${
-                    telemetry.emergencyBrake
-                      ? 'bg-red-600 text-white border-red-300'
-                      : 'bg-red-950/75 text-red-200 border-red-500/60 hover:bg-red-800/80'
-                  }`}
-                >
-                  <OctagonAlert className="w-4 h-4" />
-                  <span>{telemetry.emergencyBrake ? 'Lepas EB' : 'E-Brake'}</span>
-                </button>
-                <button
-                  onClick={onToggleAto}
-                  className={`h-9 px-3 text-xs font-bold rounded border cursor-pointer whitespace-nowrap ${
-                    telemetry.drivingMode === 'ato'
-                      ? 'bg-emerald-700 text-white border-emerald-400'
-                      : 'bg-white/8 text-slate-200 border-white/14 hover:bg-white/16'
-                  }`}
-                >
-                  {telemetry.drivingMode === 'ato' ? 'ATO GoA3' : 'Manual'}
-                </button>
-              </div>
-            </div>
+                    <button
+                      onClick={onToggleLights}
+                      className={`min-h-[42px] px-2 text-[11px] font-semibold rounded border cursor-pointer flex items-center justify-center gap-1 ${
+                        telemetry.lightsOn
+                          ? 'bg-sky-700/85 text-white border-sky-400/70'
+                          : 'bg-white/6 text-slate-300 border-white/12'
+                      }`}
+                    >
+                      <Lightbulb className="w-3.5 h-3.5 shrink-0" />
+                      <span>Lampu</span>
+                    </button>
 
-            {/* Row 2: Operational Buttons + 8 Cameras */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/10">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <button
-                  onClick={onToggleDoors}
-                  className={`flex items-center gap-1 px-2.5 h-8 text-[11px] font-semibold rounded border cursor-pointer whitespace-nowrap ${
-                    telemetry.doorState !== 'closed'
-                      ? 'bg-amber-600 text-white border-amber-300'
-                      : 'bg-white/6 text-slate-200 border-white/12 hover:bg-white/14'
-                  }`}
-                >
-                  <DoorOpen className="w-3.5 h-3.5" />
-                  <span>
-                    {telemetry.doorState === 'open'
-                      ? 'Tutup Pintu'
-                      : telemetry.doorState === 'opening'
-                        ? 'Membuka...'
-                        : telemetry.doorState === 'closing'
-                          ? 'Menutup...'
-                          : 'Buka Pintu'}
-                  </span>
-                </button>
+                    <button
+                      onClick={onToggleWiper}
+                      className={`min-h-[42px] px-2 text-[11px] font-semibold rounded border cursor-pointer flex items-center justify-center gap-1 ${
+                        telemetry.wiperOn
+                          ? 'bg-sky-700/85 text-white border-sky-400/70'
+                          : 'bg-white/6 text-slate-300 border-white/12'
+                      }`}
+                    >
+                      <CloudRain className="w-3.5 h-3.5 shrink-0" />
+                      <span>Wiper</span>
+                    </button>
 
-                <button
-                  onClick={onHorn}
-                  className="flex items-center gap-1 px-2.5 h-8 text-[11px] font-semibold rounded border bg-white/6 text-slate-200 border-white/12 hover:bg-white/14 cursor-pointer whitespace-nowrap"
-                >
-                  <Volume2 className="w-3.5 h-3.5" />
-                  <span>Klakson</span>
-                </button>
+                    <button
+                      onClick={onAnnouncement}
+                      className="min-h-[42px] px-2 text-[11px] font-semibold rounded border bg-white/6 text-slate-200 border-white/12 active:bg-white/18 cursor-pointer flex items-center justify-center gap-1"
+                    >
+                      <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                      <span>Suara PA</span>
+                    </button>
+                  </div>
 
-                <button
-                  onClick={onToggleLights}
-                  className={`flex items-center gap-1 px-2.5 h-8 text-[11px] font-semibold rounded border cursor-pointer whitespace-nowrap ${
-                    telemetry.lightsOn
-                      ? 'bg-sky-700/80 text-white border-sky-400/70'
-                      : 'bg-white/6 text-slate-300 border-white/12'
-                  }`}
-                >
-                  <Lightbulb className="w-3.5 h-3.5" />
-                  <span>Lampu</span>
-                </button>
+                  {telemetry.canSwitchTrack && (
+                    <button
+                      onClick={() => {
+                        onSwitchTrack();
+                        setDrawerOpen(false);
+                      }}
+                      className="w-full min-h-[42px] flex items-center justify-center gap-1.5 px-3 text-xs font-bold rounded border bg-red-600/90 text-white border-red-400 cursor-pointer"
+                    >
+                      <ArrowLeftRight className="w-4 h-4 shrink-0" />
+                      <span>Balik Jalur &amp; Arah</span>
+                    </button>
+                  )}
 
-                <button
-                  onClick={onToggleWiper}
-                  className={`flex items-center gap-1 px-2.5 h-8 text-[11px] font-semibold rounded border cursor-pointer whitespace-nowrap ${
-                    telemetry.wiperOn
-                      ? 'bg-sky-700/80 text-white border-sky-400/70'
-                      : 'bg-white/6 text-slate-300 border-white/12'
-                  }`}
-                >
-                  <CloudRain className="w-3.5 h-3.5" />
-                  <span>Wiper</span>
-                </button>
+                  {/* Camera Selector + Compact Trip Stats */}
+                  <div className="flex flex-col min-[400px]:flex-row items-stretch min-[400px]:items-center gap-2 pt-1 border-t border-white/10">
+                    <div className="flex items-center gap-2 flex-1 min-w-0">
+                      <Camera className="w-4 h-4 text-slate-400 shrink-0" />
+                      <select
+                        value={telemetry.cameraMode}
+                        onChange={(e) => onSelectCamera(e.target.value as CameraMode)}
+                        aria-label="Pilih sudut kamera"
+                        className="flex-1 min-w-0 min-h-[42px] px-2.5 text-xs font-semibold bg-[#131b2c] border border-white/14 rounded text-white outline-none"
+                      >
+                        {CAMERA_ORDER.map((cm) => (
+                          <option key={cm} value={cm}>
+                            {CAMERA_LABELS[cm]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <button
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        onToggleDock();
+                      }}
+                      className="min-h-[42px] px-3 text-[11px] font-semibold text-slate-300 bg-white/6 border border-white/12 rounded flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                      <span>Sembunyikan HUD</span>
+                    </button>
+                  </div>
 
-                <button
-                  onClick={onAnnouncement}
-                  className="flex items-center gap-1 px-2.5 h-8 text-[11px] font-semibold rounded border bg-white/6 text-slate-200 border-white/12 hover:bg-white/14 cursor-pointer whitespace-nowrap"
-                >
-                  <Megaphone className="w-3.5 h-3.5" />
-                  <span>Pengumuman</span>
-                </button>
+                  {/* Mobile Compact Trip Summary */}
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] font-mono text-slate-400 tabular-nums pt-0.5">
+                    <span>
+                      {telemetry.stopsCompleted}/{telemetry.totalStopsTarget} stop · Skor{' '}
+                      <strong className="text-white">{telemetry.score}</strong>
+                    </span>
+                    <span>
+                      {telemetry.passengersOnBoard} pnp · {telemetry.formattedTime} ·{' '}
+                      {WEATHER_LABELS[telemetry.weather]}
+                    </span>
+                  </div>
+                </div>
+              )}
 
-                {telemetry.canSwitchTrack && (
+              {/* Always-Visible Compact Core Control Bar (2 tight rows portrait, 1 ultra-thin row landscape) */}
+              <div className="w-full bg-[#0b0f18]/92 border border-white/14 rounded-lg px-2 sm:px-2.5 py-2 landscape-short-compact flex flex-col landscape-short-row gap-1.5 sm:gap-2">
+                {/* Core Group A: Speedometer + Notch Stepper */}
+                <div className="flex items-center justify-between gap-2 min-w-0 landscape-short-row">
+                  {/* Digital Speedometer */}
+                  <div className="flex items-baseline gap-1.5 shrink-0 tabular-nums">
+                    <span
+                      className={`font-mono text-2xl sm:text-[26px] font-bold leading-none ${
+                        telemetry.overspeed ? 'text-amber-400' : 'text-white'
+                      }`}
+                    >
+                      {Math.round(telemetry.speedKmh).toString().padStart(2, '0')}
+                    </span>
+                    <div className="text-[9px] sm:text-[10px] leading-tight">
+                      <div className="text-slate-400">KM/J</div>
+                      <div className="font-mono text-amber-300 font-semibold">
+                        B:{telemetry.speedLimitKmh}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Compact Touch Notch Stepper */}
+                  {showTouchControls ? (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        onClick={() => onStepNotch(-1)}
+                        aria-label="Kurangi daya atau tambah rem"
+                        className="min-w-[44px] min-h-[42px] px-2 rounded bg-amber-700/90 active:bg-amber-600 border border-amber-400/50 text-white text-xs font-extrabold cursor-pointer"
+                      >
+                        -B
+                      </button>
+                      <div className="min-w-[42px] min-h-[42px] px-1.5 flex items-center justify-center bg-white/8 border border-white/15 rounded font-mono text-xs font-bold text-white tabular-nums">
+                        {notchLabel}
+                      </div>
+                      <button
+                        onClick={() => onStepNotch(1)}
+                        aria-label="Tambah daya atau kurangi rem"
+                        className="min-w-[44px] min-h-[42px] px-2 rounded bg-emerald-700/90 active:bg-emerald-600 border border-emerald-400/50 text-white text-xs font-extrabold cursor-pointer"
+                      >
+                        +P
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="px-2.5 py-1.5 bg-white/8 border border-white/15 rounded font-mono text-xs font-bold text-white">
+                      Tuas: {notchLabel}
+                    </div>
+                  )}
+                </div>
+
+                {/* Core Group B: EB, Pintu, Klakson, Lainnya Drawer Toggle */}
+                <div className="grid grid-cols-4 gap-1 min-[360px]:gap-1.5 flex-1 min-w-0">
                   <button
-                    onClick={onSwitchTrack}
-                    className="flex items-center gap-1 px-2.5 h-8 text-[11px] font-bold rounded border bg-red-600/85 text-white border-red-400 cursor-pointer whitespace-nowrap"
+                    onClick={onEmergencyBrake}
+                    className={`min-h-[42px] px-1 min-[360px]:px-1.5 text-[10px] min-[360px]:text-[11px] font-extrabold rounded border cursor-pointer flex items-center justify-center gap-0.5 min-[360px]:gap-1 ${
+                      telemetry.emergencyBrake
+                        ? 'bg-red-600 text-white border-red-300'
+                        : 'bg-red-950/85 text-red-200 border-red-500/60 active:bg-red-800'
+                    }`}
                   >
-                    <ArrowLeftRight className="w-3.5 h-3.5" />
-                    <span>Balik Jalur</span>
+                    <OctagonAlert className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      {telemetry.emergencyBrake ? 'Lepas' : 'EB'}
+                    </span>
                   </button>
-                )}
-              </div>
 
-              {/* Camera Mode Selector */}
-              <div className="flex items-center gap-1.5">
-                <Camera className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <select
-                  value={telemetry.cameraMode}
-                  onChange={(e) => onSelectCamera(e.target.value as CameraMode)}
-                  className="h-8 px-2 text-[11px] font-semibold bg-[#131b2c] border border-white/14 rounded text-white outline-none cursor-pointer"
-                >
-                  {CAMERA_ORDER.map((cm) => (
-                    <option key={cm} value={cm}>
-                      {CAMERA_LABELS[cm]}
-                    </option>
-                  ))}
-                </select>
-                <div className="hidden lg:block text-[11px] font-mono text-slate-400 pl-2 border-l border-white/12 tabular-nums">
-                  {telemetry.stopsCompleted}/{telemetry.totalStopsTarget} stop · {telemetry.score}
+                  <button
+                    onClick={onToggleDoors}
+                    className={`min-h-[42px] px-1 min-[360px]:px-1.5 text-[10px] min-[360px]:text-[11px] font-semibold rounded border cursor-pointer flex items-center justify-center gap-0.5 min-[360px]:gap-1 ${
+                      telemetry.doorState !== 'closed'
+                        ? 'bg-amber-600 text-white border-amber-300'
+                        : 'bg-white/8 text-slate-200 border-white/14 active:bg-white/18'
+                    }`}
+                  >
+                    <DoorOpen className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{doorShortLabel}</span>
+                  </button>
+
+                  <button
+                    onClick={onHorn}
+                    className="min-h-[42px] px-1 min-[360px]:px-1.5 text-[10px] min-[360px]:text-[11px] font-semibold rounded border bg-white/8 text-slate-200 border-white/14 active:bg-white/18 cursor-pointer flex items-center justify-center gap-0.5 min-[360px]:gap-1"
+                  >
+                    <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Klakson</span>
+                  </button>
+
+                  <button
+                    onClick={() => setDrawerOpen((prev) => !prev)}
+                    aria-expanded={drawerOpen}
+                    className={`min-h-[42px] px-1 min-[360px]:px-1.5 text-[10px] min-[360px]:text-[11px] font-semibold rounded border cursor-pointer flex items-center justify-center gap-0.5 min-[360px]:gap-1 ${
+                      drawerOpen
+                        ? 'bg-red-600/30 text-white border-red-400'
+                        : 'bg-white/10 text-slate-100 border-white/16 active:bg-white/20'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Lainnya</span>
+                  </button>
                 </div>
               </div>
             </div>
-          </div>
+
+            {/* ========== DESKTOP / LARGE LAPTOP (lg+): Full Spacious 2-Row Dock ========== */}
+            <div className="hidden lg:flex flex-col items-center w-full">
+              <button
+                onClick={onToggleDock}
+                className="pointer-events-auto mb-1 px-3 py-1 bg-[#0b0f18]/86 hover:bg-[#141c2c] border border-white/12 rounded-t-md text-[11px] font-medium text-slate-300 flex items-center gap-1 cursor-pointer"
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+                <span>Sembunyikan Kontrol (H)</span>
+              </button>
+
+              <div className="pointer-events-auto w-full max-w-[980px] bg-[#0b0f18]/90 border border-white/14 rounded-lg px-3 py-2.5 space-y-2">
+                {/* Row 1: Speedometer + Stepped Master Controller + E-Brake + ATO */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  {/* Digital Speedometer */}
+                  <div className="flex items-baseline gap-2.5 pr-3 border-r border-white/12 tabular-nums">
+                    <span
+                      className={`font-mono text-3xl font-bold leading-none ${
+                        telemetry.overspeed ? 'text-amber-400' : 'text-white'
+                      }`}
+                    >
+                      {Math.round(telemetry.speedKmh).toString().padStart(2, '0')}
+                    </span>
+                    <div className="text-[10px] leading-tight">
+                      <div className="text-slate-400">KM/J</div>
+                      <div className="font-mono text-amber-300 font-semibold">
+                        BATAS {telemetry.speedLimitKmh}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Stepped Master Controller Notch Buttons (-4..+4) */}
+                  <div className="flex items-center gap-1">
+                    {NOTCH_VALUES.map((n) => {
+                      const active = !telemetry.emergencyBrake && telemetry.notch === n;
+                      const label = n > 0 ? `P${n}` : n < 0 ? `B${Math.abs(n)}` : 'N';
+                      const activeStyle =
+                        n > 0
+                          ? 'bg-emerald-600 text-white border-emerald-400'
+                          : n < 0
+                            ? 'bg-amber-600 text-white border-amber-400'
+                            : 'bg-slate-200 text-slate-900 border-white';
+                      return (
+                        <button
+                          key={n}
+                          onClick={() => onSetNotch(n)}
+                          className={`min-w-[36px] h-9 px-1.5 text-[11px] font-mono font-bold rounded border cursor-pointer transition-colors ${
+                            active
+                              ? activeStyle
+                              : 'bg-white/6 text-slate-300 border-white/10 hover:bg-white/14'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Emergency Brake & ATO Mode Toggle */}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={onEmergencyBrake}
+                      className={`flex items-center gap-1.5 h-9 px-3 text-xs font-extrabold rounded border cursor-pointer whitespace-nowrap ${
+                        telemetry.emergencyBrake
+                          ? 'bg-red-600 text-white border-red-300'
+                          : 'bg-red-950/75 text-red-200 border-red-500/60 hover:bg-red-800/80'
+                      }`}
+                    >
+                      <OctagonAlert className="w-4 h-4" />
+                      <span>{telemetry.emergencyBrake ? 'Lepas EB' : 'E-Brake'}</span>
+                    </button>
+                    <button
+                      onClick={onToggleAto}
+                      className={`h-9 px-3 text-xs font-bold rounded border cursor-pointer whitespace-nowrap ${
+                        telemetry.drivingMode === 'ato'
+                          ? 'bg-emerald-700 text-white border-emerald-400'
+                          : 'bg-white/8 text-slate-200 border-white/14 hover:bg-white/16'
+                      }`}
+                    >
+                      {telemetry.drivingMode === 'ato' ? 'ATO GoA3' : 'Manual'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Row 2: Operational Buttons + 8 Cameras */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/10">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      onClick={onToggleDoors}
+                      className={`flex items-center gap-1 px-2.5 h-8 text-[11px] font-semibold rounded border cursor-pointer whitespace-nowrap ${
+                        telemetry.doorState !== 'closed'
+                          ? 'bg-amber-600 text-white border-amber-300'
+                          : 'bg-white/6 text-slate-200 border-white/12 hover:bg-white/14'
+                      }`}
+                    >
+                      <DoorOpen className="w-3.5 h-3.5" />
+                      <span>{doorFullLabel}</span>
+                    </button>
+
+                    <button
+                      onClick={onHorn}
+                      className="flex items-center gap-1 px-2.5 h-8 text-[11px] font-semibold rounded border bg-white/6 text-slate-200 border-white/12 hover:bg-white/14 cursor-pointer whitespace-nowrap"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      <span>Klakson</span>
+                    </button>
+
+                    <button
+                      onClick={onToggleLights}
+                      className={`flex items-center gap-1 px-2.5 h-8 text-[11px] font-semibold rounded border cursor-pointer whitespace-nowrap ${
+                        telemetry.lightsOn
+                          ? 'bg-sky-700/80 text-white border-sky-400/70'
+                          : 'bg-white/6 text-slate-300 border-white/12'
+                      }`}
+                    >
+                      <Lightbulb className="w-3.5 h-3.5" />
+                      <span>Lampu</span>
+                    </button>
+
+                    <button
+                      onClick={onToggleWiper}
+                      className={`flex items-center gap-1 px-2.5 h-8 text-[11px] font-semibold rounded border cursor-pointer whitespace-nowrap ${
+                        telemetry.wiperOn
+                          ? 'bg-sky-700/80 text-white border-sky-400/70'
+                          : 'bg-white/6 text-slate-300 border-white/12'
+                      }`}
+                    >
+                      <CloudRain className="w-3.5 h-3.5" />
+                      <span>Wiper</span>
+                    </button>
+
+                    <button
+                      onClick={onAnnouncement}
+                      className="flex items-center gap-1 px-2.5 h-8 text-[11px] font-semibold rounded border bg-white/6 text-slate-200 border-white/12 hover:bg-white/14 cursor-pointer whitespace-nowrap"
+                    >
+                      <Megaphone className="w-3.5 h-3.5" />
+                      <span>Pengumuman</span>
+                    </button>
+
+                    {telemetry.canSwitchTrack && (
+                      <button
+                        onClick={onSwitchTrack}
+                        className="flex items-center gap-1 px-2.5 h-8 text-[11px] font-bold rounded border bg-red-600/85 text-white border-red-400 cursor-pointer whitespace-nowrap"
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5" />
+                        <span>Balik Jalur</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Camera Mode Selector */}
+                  <div className="flex items-center gap-1.5">
+                    <Camera className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <select
+                      value={telemetry.cameraMode}
+                      onChange={(e) => onSelectCamera(e.target.value as CameraMode)}
+                      className="h-8 px-2 text-[11px] font-semibold bg-[#131b2c] border border-white/14 rounded text-white outline-none cursor-pointer"
+                    >
+                      {CAMERA_ORDER.map((cm) => (
+                        <option key={cm} value={cm}>
+                          {CAMERA_LABELS[cm]}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="text-[11px] font-mono text-slate-400 pl-2 border-l border-white/12 tabular-nums">
+                      {telemetry.stopsCompleted}/{telemetry.totalStopsTarget} stop ·{' '}
+                      {telemetry.score}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </>
         )}
       </div>
     </div>

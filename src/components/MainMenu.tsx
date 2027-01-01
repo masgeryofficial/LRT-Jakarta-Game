@@ -9,6 +9,7 @@ import {
   Sun,
   ArrowLeftRight,
   Compass,
+  Home,
 } from 'lucide-react';
 import {
   GameModeId,
@@ -35,6 +36,13 @@ interface MainMenuProps {
 type MenuTab = 'beranda' | 'rute' | 'mode' | 'karier';
 
 const WEATHER_OPTIONS: WeatherType[] = ['cerah', 'berawan', 'mendung', 'hujan', 'kabut'];
+
+const MOBILE_NAV_ITEMS: Array<{ id: MenuTab; label: string; Icon: typeof Home }> = [
+  { id: 'beranda', label: 'Beranda', Icon: Home },
+  { id: 'rute', label: 'Rute', Icon: MapPin },
+  { id: 'mode', label: 'Mode', Icon: Compass },
+  { id: 'karier', label: 'Karier', Icon: Trophy },
+];
 
 export function MainMenu({
   config,
@@ -85,99 +93,92 @@ export function MainMenu({
   };
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between pointer-events-none">
-      {/* Measured scrim keeping right half open so live 3D Jakarta train & skyline shine */}
+    <div className="fixed inset-0 z-20 flex flex-col w-full max-w-[100vw] h-[100dvh] overflow-hidden pointer-events-none">
+      {/* Adaptive scrim: vertical readable veil on mobile, open right-side 3D showcase on desktop */}
       <div
-        className="fixed inset-0 -z-10"
+        className="fixed inset-0 -z-10 lg:hidden"
+        style={{
+          background:
+            'linear-gradient(180deg, rgba(8,12,20,0.88) 0%, rgba(8,12,20,0.70) 42%, rgba(8,12,20,0.88) 100%)',
+        }}
+      />
+      <div
+        className="fixed inset-0 -z-10 hidden lg:block"
         style={{
           background:
             'linear-gradient(95deg, rgba(8,12,20,0.92) 0%, rgba(8,12,20,0.78) 40%, rgba(8,12,20,0.22) 72%, rgba(8,12,20,0.12) 100%)',
         }}
       />
 
-      {/* Top Navigation Contract: 3 zones */}
-      <header className="pointer-events-auto flex items-center justify-between gap-6 px-6 md:px-10 py-4 border-b border-white/10 bg-[#090d14]/75">
-        <div className="text-base md:text-lg font-extrabold tracking-tight text-white whitespace-nowrap shrink-0">
-          LRT Jakarta &amp; Jabodebek 4D
+      {/* Top Header: responsive 3-zone bar, zero clipping on 320px–768px–1440px+ */}
+      <header className="pointer-events-auto shrink-0 flex items-center justify-between gap-2 sm:gap-3 lg:gap-6 px-3.5 sm:px-5 lg:px-10 pt-safe pb-2.5 sm:py-3.5 landscape-short-compact border-b border-white/10 bg-[#090d14]/88">
+        <div className="min-w-0 flex-1 md:flex-initial">
+          <div className="text-sm sm:text-[15px] lg:text-lg font-extrabold tracking-tight text-white truncate">
+            LRT Jakarta &amp; Jabodebek 4D
+          </div>
         </div>
 
-        <nav className="hidden sm:flex items-center gap-6 text-sm font-medium">
+        {/* Tablet & Desktop Horizontal Nav */}
+        <nav
+          aria-label="Navigasi utama"
+          className="hidden md:flex items-center gap-4 lg:gap-6 text-xs lg:text-sm font-medium shrink-0"
+        >
           {(
             [
-              ['beranda', 'Beranda'],
-              ['rute', 'Rute & Stasiun'],
-              ['mode', 'Mode Permainan'],
-              ['karier', 'Karier'],
-            ] as Array<[MenuTab, string]>
-          ).map(([id, label]) => (
+              ['beranda', 'Beranda', 'Beranda'],
+              ['rute', 'Rute', 'Rute & Stasiun'],
+              ['mode', 'Mode', 'Mode Permainan'],
+              ['karier', 'Karier', 'Karier'],
+            ] as Array<[MenuTab, string, string]>
+          ).map(([id, shortLabel, fullLabel]) => (
             <button
               key={id}
               onClick={() => setTab(id)}
-              className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
+              className={`py-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
                 tab === id
                   ? 'text-white border-red-500'
                   : 'text-slate-400 border-transparent hover:text-slate-200'
               }`}
             >
-              {label}
+              <span className="lg:hidden">{shortLabel}</span>
+              <span className="hidden lg:inline">{fullLabel}</span>
             </button>
           ))}
         </nav>
 
         <button
           onClick={onOpenSettings}
-          className="flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-200 bg-white/8 hover:bg-white/15 border border-white/12 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+          aria-label="Pengaturan"
+          className="shrink-0 flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 min-h-[44px] min-w-[44px] md:min-h-[38px] md:min-w-0 text-xs font-semibold text-slate-200 bg-white/8 hover:bg-white/15 active:bg-white/20 border border-white/12 rounded-md whitespace-nowrap cursor-pointer"
         >
-          <Settings className="w-4 h-4" />
-          <span>Pengaturan</span>
+          <Settings className="w-4 h-4 shrink-0" />
+          <span className="hidden min-[380px]:inline">Pengaturan</span>
         </button>
       </header>
 
-      {/* Mobile Tab Bar */}
-      <div className="sm:hidden pointer-events-auto flex items-center gap-1 px-4 py-2 bg-[#090d14]/85 border-b border-white/10 overflow-x-auto">
-        {(
-          [
-            ['beranda', 'Beranda'],
-            ['rute', 'Rute'],
-            ['mode', 'Mode'],
-            ['karier', 'Karier'],
-          ] as Array<[MenuTab, string]>
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            onClick={() => setTab(id)}
-            className={`px-3 py-2 text-xs font-semibold rounded-md whitespace-nowrap shrink-0 ${
-              tab === id ? 'bg-red-600 text-white' : 'text-slate-300 bg-white/5'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {/* Main Content Panel (Left Aligned, leaves right viewport clear) */}
-      <main className="flex-1 flex items-center px-5 md:px-10 py-4 overflow-y-auto">
-        <div className="pointer-events-auto w-full max-w-[600px] space-y-5">
+      {/* Main Content Panel: vertical comfortable scroll on mobile, left-aligned hero on desktop */}
+      <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-touch px-3.5 sm:px-6 lg:px-10 py-4 md:py-5 pb-[calc(78px+env(safe-area-inset-bottom))] md:pb-6 flex items-start lg:items-center">
+        <div className="pointer-events-auto w-full max-w-[640px] lg:max-w-[600px] min-w-0 mx-auto lg:mx-0 space-y-4 sm:space-y-5">
           {tab === 'beranda' && (
             <>
-              <div className="space-y-2">
-                <p className="text-xs font-medium text-red-400 tracking-wide">
+              <div className="space-y-1.5 sm:space-y-2">
+                <p className="text-[11px] sm:text-xs font-medium text-red-400 tracking-wide">
                   Simulasi Perkeretaapian Layang Indonesia
                 </p>
-                <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight text-white leading-[1.08] text-balance">
+                <h1 className="text-[clamp(1.55rem,6vw,3rem)] font-extrabold tracking-tight text-white leading-[1.1] text-balance">
                   Simulator LRT Jakarta &amp; Jabodebek
                 </h1>
-                <p className="text-sm text-slate-300 max-w-lg leading-relaxed">
+                <p className="text-xs sm:text-sm text-slate-300 max-w-lg leading-relaxed">
                   Kemudikan rangkaian PT INKA 6 gerbong maupun Hyundai Rotem melintasi 24 stasiun layang, lalu lintas ibu kota otomatis, cuaca dinamis, dan kabin masinis interaktif.
                 </p>
               </div>
 
-              {/* Compact Selector Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              {/* Responsive Selector Grid: 1 col on mobile, 2 cols on sm+ */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
                 {/* Train Selector */}
-                <div className="space-y-2">
+                <div className="space-y-1.5 min-w-0">
                   <div className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
-                    <TrainFront className="w-3.5 h-3.5" />
+                    <TrainFront className="w-3.5 h-3.5 shrink-0" />
                     <span>Pilih Armada</span>
                   </div>
                   <div className="space-y-1.5">
@@ -185,14 +186,14 @@ export function MainMenu({
                       <button
                         key={t.id}
                         onClick={() => handleSelectTrain(t.id)}
-                        className={`w-full text-left px-3.5 py-2.5 rounded-md border transition-colors cursor-pointer ${
+                        className={`w-full min-w-0 min-h-[48px] text-left px-3.5 py-2.5 rounded-md border transition-colors cursor-pointer ${
                           config.trainId === t.id
-                            ? 'bg-red-600/22 border-red-500/80 text-white'
-                            : 'bg-[#0e1420]/85 border-white/10 text-slate-300 hover:border-white/25'
+                            ? 'bg-red-600/24 border-red-500/80 text-white'
+                            : 'bg-[#0e1420]/88 border-white/10 text-slate-300 hover:border-white/25'
                         }`}
                       >
-                        <div className="text-xs font-bold">{t.name}</div>
-                        <div className="text-[11px] text-slate-400">
+                        <div className="text-xs sm:text-[13px] font-bold truncate">{t.name}</div>
+                        <div className="text-[11px] text-slate-400 truncate">
                           {t.carCount} gerbong · {t.automationLabel}
                         </div>
                       </button>
@@ -201,9 +202,9 @@ export function MainMenu({
                 </div>
 
                 {/* Route Selector */}
-                <div className="space-y-2">
+                <div className="space-y-1.5 min-w-0">
                   <div className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5" />
+                    <MapPin className="w-3.5 h-3.5 shrink-0" />
                     <span>Pilih Rute</span>
                   </div>
                   <div className="space-y-1.5">
@@ -211,14 +212,14 @@ export function MainMenu({
                       <button
                         key={r.id}
                         onClick={() => handleSelectRoute(r.id)}
-                        className={`w-full text-left px-3.5 py-2.5 rounded-md border transition-colors cursor-pointer ${
+                        className={`w-full min-w-0 min-h-[48px] text-left px-3.5 py-2.5 rounded-md border transition-colors cursor-pointer ${
                           config.routeId === r.id
-                            ? 'bg-red-600/22 border-red-500/80 text-white'
-                            : 'bg-[#0e1420]/85 border-white/10 text-slate-300 hover:border-white/25'
+                            ? 'bg-red-600/24 border-red-500/80 text-white'
+                            : 'bg-[#0e1420]/88 border-white/10 text-slate-300 hover:border-white/25'
                         }`}
                       >
-                        <div className="text-xs font-bold">{r.shortName}</div>
-                        <div className="text-[11px] text-slate-400">
+                        <div className="text-xs sm:text-[13px] font-bold truncate">{r.shortName}</div>
+                        <div className="text-[11px] text-slate-400 truncate">
                           {r.stations.length} stasiun · {r.operator}
                         </div>
                       </button>
@@ -228,15 +229,17 @@ export function MainMenu({
               </div>
 
               {/* Quick Trip Settings: Direction, Weather, Time */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#0e1420]/85 border border-white/10 rounded-md p-3.5">
-                <div className="space-y-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#0e1420]/88 border border-white/10 rounded-md p-3.5">
+                <div className="space-y-1.5 min-w-0">
                   <div className="text-[11px] font-semibold text-slate-400 flex items-center gap-1">
-                    <ArrowLeftRight className="w-3 h-3" />
+                    <ArrowLeftRight className="w-3 h-3 shrink-0" />
                     <span>Arah Perjalanan</span>
                   </div>
                   <button
-                    onClick={() => handleSelectDirection(config.direction === 'forward' ? 'reverse' : 'forward')}
-                    className="w-full px-2.5 py-2 text-xs font-semibold bg-white/8 hover:bg-white/14 border border-white/12 rounded text-white text-left truncate cursor-pointer"
+                    onClick={() =>
+                      handleSelectDirection(config.direction === 'forward' ? 'reverse' : 'forward')
+                    }
+                    className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 text-xs font-semibold bg-white/8 hover:bg-white/14 active:bg-white/20 border border-white/12 rounded text-white text-left truncate cursor-pointer"
                   >
                     {config.direction === 'forward'
                       ? `→ ${route.stations[route.stations.length - 1].shortName}`
@@ -244,15 +247,17 @@ export function MainMenu({
                   </button>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 min-w-0">
                   <div className="text-[11px] font-semibold text-slate-400 flex items-center gap-1">
-                    <CloudRain className="w-3 h-3" />
+                    <CloudRain className="w-3 h-3 shrink-0" />
                     <span>Cuaca</span>
                   </div>
                   <select
                     value={config.weather}
-                    onChange={(e) => onConfigChange({ ...config, weather: e.target.value as WeatherType })}
-                    className="w-full px-2.5 py-2 text-xs font-semibold bg-[#131b2b] border border-white/12 rounded text-white outline-none cursor-pointer"
+                    onChange={(e) =>
+                      onConfigChange({ ...config, weather: e.target.value as WeatherType })
+                    }
+                    className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 text-xs font-semibold bg-[#131b2b] border border-white/12 rounded text-white outline-none cursor-pointer"
                   >
                     {WEATHER_OPTIONS.map((w) => (
                       <option key={w} value={w}>
@@ -262,49 +267,60 @@ export function MainMenu({
                   </select>
                 </div>
 
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-semibold text-slate-400 flex items-center justify-between">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="text-[11px] font-semibold text-slate-400 flex items-center justify-between gap-2">
                     <span className="flex items-center gap-1">
-                      <Sun className="w-3 h-3" />
+                      <Sun className="w-3 h-3 shrink-0" />
                       Waktu
                     </span>
-                    <span className="font-mono tabular-nums text-white">{formatClock(config.timeHour)}</span>
+                    <span className="font-mono tabular-nums text-white">
+                      {formatClock(config.timeHour)}
+                    </span>
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={23.75}
-                    step={0.25}
-                    value={config.timeHour}
-                    onChange={(e) => onConfigChange({ ...config, timeHour: Number(e.target.value) })}
-                    className="sim-slider w-full mt-2"
-                  />
+                  <div className="min-h-[44px] sm:min-h-[38px] flex items-center">
+                    <input
+                      type="range"
+                      min={0}
+                      max={23.75}
+                      step={0.25}
+                      value={config.timeHour}
+                      onChange={(e) =>
+                        onConfigChange({ ...config, timeHour: Number(e.target.value) })
+                      }
+                      aria-label="Atur jam simulasi"
+                      className="sim-slider w-full"
+                    />
+                  </div>
                 </div>
               </div>
 
-              {/* Active Selection Metadata (Unboxed typography per zero-pill discipline) */}
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+              {/* Active Selection Metadata */}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-300">
                 <span className="font-semibold text-white">{mode.name}</span>
-                <span aria-hidden="true" className="text-slate-600">·</span>
+                <span aria-hidden="true" className="text-slate-600">
+                  ·
+                </span>
                 <span>Mulai: {route.stations[config.startStationIndex]?.name}</span>
-                <span aria-hidden="true" className="text-slate-600">·</span>
+                <span aria-hidden="true" className="text-slate-600">
+                  ·
+                </span>
                 <span>{train.powerSystem}</span>
               </div>
 
-              {/* Primary CTA */}
-              <div className="flex flex-wrap items-center gap-3 pt-1">
+              {/* Primary CTA Row */}
+              <div className="flex flex-col min-[380px]:flex-row items-stretch min-[380px]:items-center gap-2.5 sm:gap-3 pt-1">
                 <button
                   onClick={onStart}
-                  className="flex items-center gap-2.5 px-7 py-3.5 text-sm font-bold text-white bg-red-600 hover:bg-red-500 rounded-md transition-colors cursor-pointer min-h-[46px]"
+                  className="flex items-center justify-center gap-2.5 px-6 sm:px-7 py-3.5 text-sm font-bold text-white bg-red-600 hover:bg-red-500 active:bg-red-700 rounded-md transition-colors cursor-pointer min-h-[48px] w-full min-[380px]:w-auto"
                 >
-                  <Play className="w-4 h-4 fill-current" />
+                  <Play className="w-4 h-4 fill-current shrink-0" />
                   <span>Mulai Bermain</span>
                 </button>
                 <button
                   onClick={() => setTab('mode')}
-                  className="flex items-center gap-2 px-5 py-3.5 text-sm font-semibold text-slate-200 bg-white/8 hover:bg-white/14 border border-white/12 rounded-md transition-colors cursor-pointer min-h-[46px]"
+                  className="flex items-center justify-center gap-2 px-5 py-3.5 text-sm font-semibold text-slate-200 bg-white/8 hover:bg-white/14 active:bg-white/20 border border-white/12 rounded-md transition-colors cursor-pointer min-h-[48px] w-full min-[380px]:w-auto"
                 >
-                  <Compass className="w-4 h-4" />
+                  <Compass className="w-4 h-4 shrink-0" />
                   <span>Pilih Mode (9)</span>
                 </button>
               </div>
@@ -312,46 +328,72 @@ export function MainMenu({
           )}
 
           {tab === 'rute' && (
-            <div className="bg-[#0d131f]/92 border border-white/10 rounded-md p-5 space-y-4 max-h-[68vh] overflow-y-auto">
-              <div>
-                <h2 className="text-lg font-bold text-white">{route.name}</h2>
-                <p className="text-xs text-slate-400 mt-0.5">{route.description}</p>
+            <div className="w-full min-w-0 bg-[#0d131f]/94 border border-white/10 rounded-md p-4 sm:p-5 space-y-4 lg:max-h-[70vh] lg:overflow-y-auto scroll-touch">
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-bold text-white">{route.name}</h2>
+                <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">{route.description}</p>
                 {route.disclaimer && (
-                  <p className="text-[11px] text-amber-300 mt-2 bg-amber-500/10 border border-amber-500/25 rounded px-3 py-2">
+                  <p className="text-[11px] text-amber-300 mt-2 bg-amber-500/10 border border-amber-500/25 rounded px-3 py-2 leading-snug">
                     {route.disclaimer}
                   </p>
                 )}
               </div>
 
-              <div className="text-xs font-semibold text-slate-400">Pilih Stasiun Awal:</div>
+              {/* Quick route switcher inside Rute tab for mobile convenience */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {route.stations.map((st, idx) => (
+                {ROUTE_LIST.map((r) => (
                   <button
-                    key={st.id}
-                    onClick={() => onConfigChange({ ...config, startStationIndex: idx })}
-                    className={`flex items-center justify-between px-3 py-2 rounded border text-left transition-colors cursor-pointer ${
-                      config.startStationIndex === idx
-                        ? 'bg-red-600/25 border-red-500 text-white'
+                    key={r.id}
+                    onClick={() => handleSelectRoute(r.id)}
+                    className={`min-h-[44px] px-3 py-2 rounded border text-left transition-colors cursor-pointer ${
+                      config.routeId === r.id
+                        ? 'bg-red-600/24 border-red-500 text-white'
                         : 'bg-white/4 border-white/10 text-slate-300 hover:bg-white/10'
                     }`}
                   >
-                    <div>
-                      <div className="text-xs font-semibold">
-                        {idx + 1}. {st.name}
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        {st.isExpansion ? 'Ekspansi Masa Depan' : `${st.realKm.toFixed(1)} km · Batas ${st.segmentSpeedLimit} km/j`}
-                      </div>
+                    <div className="text-xs font-bold truncate">{r.shortName}</div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      {r.stations.length} stasiun · {r.operator}
                     </div>
-                    <span className="font-mono text-[11px] text-slate-400">{st.code}</span>
                   </button>
                 ))}
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-2 border-t border-white/10">
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-slate-400">Pilih Stasiun Awal:</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {route.stations.map((st, idx) => (
+                    <button
+                      key={st.id}
+                      onClick={() => onConfigChange({ ...config, startStationIndex: idx })}
+                      className={`w-full min-w-0 min-h-[46px] flex items-center justify-between gap-2 px-3 py-2 rounded border text-left transition-colors cursor-pointer ${
+                        config.startStationIndex === idx
+                          ? 'bg-red-600/25 border-red-500 text-white'
+                          : 'bg-white/4 border-white/10 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold truncate">
+                          {idx + 1}. {st.name}
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {st.isExpansion
+                            ? 'Ekspansi Masa Depan'
+                            : `${st.realKm.toFixed(1)} km · Batas ${st.segmentSpeedLimit} km/j`}
+                        </div>
+                      </div>
+                      <span className="font-mono text-[11px] text-slate-400 shrink-0">
+                        {st.code}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end pt-2 border-t border-white/10">
                 <button
                   onClick={onStart}
-                  className="px-5 py-2.5 text-xs font-bold text-white bg-red-600 hover:bg-red-500 rounded-md cursor-pointer"
+                  className="w-full sm:w-auto min-h-[46px] px-5 py-2.5 text-xs sm:text-sm font-bold text-white bg-red-600 hover:bg-red-500 active:bg-red-700 rounded-md cursor-pointer"
                 >
                   Berangkat dari {route.stations[config.startStationIndex]?.shortName}
                 </button>
@@ -360,17 +402,19 @@ export function MainMenu({
           )}
 
           {tab === 'mode' && (
-            <div className="bg-[#0d131f]/92 border border-white/10 rounded-md p-5 space-y-3 max-h-[68vh] overflow-y-auto">
+            <div className="w-full min-w-0 bg-[#0d131f]/94 border border-white/10 rounded-md p-4 sm:p-5 space-y-3.5 lg:max-h-[70vh] lg:overflow-y-auto scroll-touch">
               <div>
-                <h2 className="text-lg font-bold text-white">Pilih Mode Permainan</h2>
-                <p className="text-xs text-slate-400">9 skenario simulasi yang siap langsung dimainkan.</p>
+                <h2 className="text-base sm:text-lg font-bold text-white">Pilih Mode Permainan</h2>
+                <p className="text-xs text-slate-400">
+                  9 skenario simulasi yang siap langsung dimainkan.
+                </p>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {GAME_MODE_LIST.map((m) => (
                   <button
                     key={m.id}
                     onClick={() => handleSelectMode(m.id)}
-                    className={`p-3 rounded-md border text-left transition-colors cursor-pointer ${
+                    className={`w-full min-w-0 min-h-[56px] p-3 rounded-md border text-left transition-colors cursor-pointer ${
                       config.modeId === m.id
                         ? 'bg-red-600/22 border-red-500 text-white'
                         : 'bg-white/4 border-white/10 text-slate-300 hover:border-white/25'
@@ -384,7 +428,7 @@ export function MainMenu({
               <div className="flex justify-end pt-2 border-t border-white/10">
                 <button
                   onClick={onStart}
-                  className="px-5 py-2.5 text-xs font-bold text-white bg-red-600 hover:bg-red-500 rounded-md cursor-pointer"
+                  className="w-full sm:w-auto min-h-[46px] px-5 py-2.5 text-xs sm:text-sm font-bold text-white bg-red-600 hover:bg-red-500 active:bg-red-700 rounded-md cursor-pointer"
                 >
                   Mulai {mode.name}
                 </button>
@@ -393,11 +437,13 @@ export function MainMenu({
           )}
 
           {tab === 'karier' && (
-            <div className="bg-[#0d131f]/92 border border-white/10 rounded-md p-5 space-y-4 max-h-[68vh] overflow-y-auto">
+            <div className="w-full min-w-0 bg-[#0d131f]/94 border border-white/10 rounded-md p-4 sm:p-5 space-y-4 lg:max-h-[70vh] lg:overflow-y-auto scroll-touch">
               <div className="flex items-center gap-3">
-                <Trophy className="w-6 h-6 text-amber-400" />
-                <div>
-                  <h2 className="text-lg font-bold text-white">{progress.careerRank}</h2>
+                <Trophy className="w-6 h-6 text-amber-400 shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="text-base sm:text-lg font-bold text-white truncate">
+                    {progress.careerRank}
+                  </h2>
                   <div className="text-xs text-slate-400 tabular-nums">
                     {progress.completedTrips} perjalanan · {progress.totalKm.toFixed(1)} km ditempuh
                   </div>
@@ -407,16 +453,18 @@ export function MainMenu({
               {progress.unlockedBadges.length > 0 && (
                 <div className="space-y-1.5 border-t border-white/10 pt-3">
                   <div className="text-xs font-semibold text-slate-400">Lencana Tercapai</div>
-                  <div className="text-xs text-amber-300">
+                  <div className="text-xs text-amber-300 leading-relaxed">
                     {progress.unlockedBadges.join(' · ')}
                   </div>
                 </div>
               )}
 
               <div className="space-y-2 border-t border-white/10 pt-3">
-                <div className="text-xs font-semibold text-slate-400">Riwayat Perjalanan Terbaru</div>
+                <div className="text-xs font-semibold text-slate-400">
+                  Riwayat Perjalanan Terbaru
+                </div>
                 {progress.recentTrips.length === 0 ? (
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-500 leading-relaxed">
                     Belum ada perjalanan selesai. Mulai dinas pertama Anda untuk mencatat skor dan naik pangkat.
                   </p>
                 ) : (
@@ -424,17 +472,19 @@ export function MainMenu({
                     {progress.recentTrips.slice(0, 6).map((trip, i) => (
                       <div
                         key={i}
-                        className="flex items-center justify-between text-xs py-2 border-b border-white/5 tabular-nums"
+                        className="flex items-center justify-between gap-3 text-xs py-2 border-b border-white/5 tabular-nums"
                       >
-                        <div>
-                          <div className="font-semibold text-white">{trip.routeName}</div>
-                          <div className="text-[11px] text-slate-400">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white truncate">{trip.routeName}</div>
+                          <div className="text-[11px] text-slate-400 truncate">
                             {trip.modeName} · {trip.stops} stasiun · {trip.date}
                           </div>
                         </div>
-                        <div className="text-right">
+                        <div className="text-right shrink-0">
                           <div className="font-mono font-bold text-amber-400">{trip.grade}</div>
-                          <div className="font-mono text-[11px] text-slate-300">{trip.score} poin</div>
+                          <div className="font-mono text-[11px] text-slate-300">
+                            {trip.score} poin
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -446,10 +496,45 @@ export function MainMenu({
         </div>
       </main>
 
-      {/* Quiet Footer */}
-      <footer className="pointer-events-auto px-6 md:px-10 py-3 flex items-center justify-between text-[11px] text-slate-400 border-t border-white/5 bg-[#090d14]/60">
-        <span>Kontrol PC: W/S Tuas · Space Rem Darurat · O Pintu · K Klakson · C Kamera · H Sembunyikan HUD</span>
-        <span className="hidden md:inline">Tersedia juga kontrol sentuh penuh untuk layar Android</span>
+      {/* Mobile App-Style Bottom Navigation Bar (< md) */}
+      <nav
+        aria-label="Navigasi bawah mobile"
+        className="md:hidden pointer-events-auto fixed bottom-0 left-0 right-0 z-30 grid grid-cols-4 bg-[#090d14]/96 border-t border-white/12 pb-[max(0.25rem,env(safe-area-inset-bottom))]"
+      >
+        {MOBILE_NAV_ITEMS.map(({ id, label, Icon }) => {
+          const active = tab === id;
+          return (
+            <button
+              key={id}
+              onClick={() => setTab(id)}
+              aria-current={active ? 'page' : undefined}
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[54px] px-1 transition-colors cursor-pointer ${
+                active ? 'text-red-400' : 'text-slate-400 active:text-white'
+              }`}
+            >
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 left-1/4 right-1/4 h-[2px] bg-red-500 rounded-b"
+                />
+              )}
+              <Icon className="w-5 h-5 shrink-0" />
+              <span className="text-[11px] font-semibold leading-none truncate max-w-full">
+                {label}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Desktop & Tablet Quiet Footer (hidden on phones to prevent crowding bottom nav) */}
+      <footer className="hidden md:flex pointer-events-auto shrink-0 px-6 lg:px-10 py-2.5 items-center justify-between gap-4 text-[11px] text-slate-400 border-t border-white/5 bg-[#090d14]/70">
+        <span className="truncate">
+          Kontrol PC: W/S Tuas · Space Rem Darurat · O Pintu · K Klakson · C Kamera · H Sembunyikan HUD
+        </span>
+        <span className="hidden lg:inline shrink-0">
+          Tersedia juga kontrol sentuh penuh untuk layar Android
+        </span>
       </footer>
     </div>
   );

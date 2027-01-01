@@ -10,20 +10,70 @@
   body,
   #root {
     width: 100%;
+    max-width: 100vw;
     height: 100%;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
     background-color: #090d14;
     color: #f1f5f9;
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
   }
+
+  * {
+    box-sizing: border-box;
+  }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Safe-area spacing helpers for notched Android screens & gesture bars */
+.pt-safe {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+.px-safe {
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+/* Smooth touch scrolling inside menus/modals */
+.scroll-touch {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+/* Hide scrollbars cleanly where horizontal chip scrolling is used */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Compact overrides automatically applied on phone landscape (short height) */
+@media (orientation: landscape) and (max-height: 500px) {
+  .landscape-short-hide {
+    display: none !important;
+  }
+  .landscape-short-compact {
+    padding-top: 0.25rem !important;
+    padding-bottom: 0.25rem !important;
+  }
+  .landscape-short-row {
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+  }
 }
 
 /* Custom subtle scrollbars for modal drawers */
@@ -54,18 +104,32 @@ input[type="range"].sim-slider {
 input[type="range"].sim-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 9999px;
   background: #f8fafc;
   border: 2px solid #dc2626;
   cursor: pointer;
 }
 input[type="range"].sim-slider::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 9999px;
   background: #f8fafc;
   border: 2px solid #dc2626;
   cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  input[type="range"].sim-slider {
+    height: 8px;
+  }
+  input[type="range"].sim-slider::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+  }
+  input[type="range"].sim-slider::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+  }
 }

@@ -50,9 +50,20 @@ export default function App() {
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
 
-  // Detect touch device for automatic Android control layout
+  // Detect touch device / mobile viewport and keep updated on resize or rotation
   useEffect(() => {
-    setIsTouchDevice('ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 768);
+    const checkTouch = () => {
+      setIsTouchDevice(
+        'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 1024,
+      );
+    };
+    checkTouch();
+    window.addEventListener('resize', checkTouch);
+    window.addEventListener('orientationchange', checkTouch);
+    return () => {
+      window.removeEventListener('resize', checkTouch);
+      window.removeEventListener('orientationchange', checkTouch);
+    };
   }, []);
 
   // Initialize Three.js WebGL simulation engine once inside isolated container
@@ -218,20 +229,20 @@ export default function App() {
     (progress.controls.touchControls === 'auto' && isTouchDevice);
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#090d14]">
+    <div className="relative w-full max-w-[100vw] h-[100dvh] overflow-hidden bg-[#090d14]">
       {/* Dedicated Isolated WebGL Canvas Container */}
       <div ref={mountRef} className="fixed inset-0 w-full h-full z-0" />
 
       {contextLost && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090d14]/95 p-6 text-center">
-          <div className="max-w-md space-y-3">
-            <h2 className="text-xl font-bold text-white">Koneksi Grafis WebGL Terputus</h2>
-            <p className="text-sm text-slate-300">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090d14]/95 p-4 sm:p-6 pt-safe pb-safe text-center">
+          <div className="w-full max-w-md space-y-3 bg-[#0d1320] border border-white/12 rounded-lg p-5">
+            <h2 className="text-lg sm:text-xl font-bold text-white">Koneksi Grafis WebGL Terputus</h2>
+            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
               Muat ulang halaman atau turunkan kualitas grafis ke Low agar perangkat dapat menjalankan simulasi dengan lancar.
             </p>
             <button
               onClick={() => window.location.reload()}
-              className="px-5 py-2.5 text-sm font-bold text-white bg-red-600 rounded-md cursor-pointer"
+              className="w-full sm:w-auto px-5 py-3 min-h-[44px] text-sm font-bold text-white bg-red-600 hover:bg-red-500 rounded-md cursor-pointer"
             >
               Muat Ulang Simulator
             </button>
