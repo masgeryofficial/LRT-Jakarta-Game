@@ -232,6 +232,9 @@ export interface TelemetrySnapshot {
   stopErrorsMeters: number[];
   overspeedEvents: number;
   emergencyBrakeCount: number;
+  psdAligned: boolean;
+  aiTrainDistanceM: number;
+  aiTrainMode: 'side_by_side' | 'oncoming' | 'away';
 }
 
 export interface MissionResult {

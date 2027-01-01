@@ -116,6 +116,28 @@ export function GameHud({
               <span className="text-slate-400 ml-2">{telemetry.gradientPercent.toFixed(1)}%</span>
             </div>
           </div>
+          {telemetry.atStationIndex >= 0 && (
+            <>
+              <div className="h-7 w-px bg-white/12 hidden lg:block" />
+              <div className="hidden lg:block">
+                <div className="text-[10px] text-slate-400">Pintu PSD</div>
+                <div className={`font-mono font-semibold ${telemetry.psdAligned ? 'text-emerald-400' : 'text-amber-400'}`}>
+                  {telemetry.psdAligned ? 'SEJAJAR' : 'GESER'}
+                </div>
+              </div>
+            </>
+          )}
+          {telemetry.aiTrainMode !== 'away' && (
+            <>
+              <div className="h-7 w-px bg-white/12 hidden lg:block" />
+              <div className="hidden lg:block tabular-nums">
+                <div className="text-[10px] text-slate-400">LRT Jalur Kiri</div>
+                <div className="font-mono font-semibold text-sky-300">
+                  {telemetry.aiTrainMode === 'oncoming' ? 'Papasan' : 'Damping'} · {telemetry.aiTrainDistanceM}m
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Top-Right: Clock, Weather, Map & Pause */}

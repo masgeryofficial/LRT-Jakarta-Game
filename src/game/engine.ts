@@ -44,9 +44,20 @@ export class LrtSimulatorEngine {
 
   private track: BuiltTrack | null = null;
   private train: BuiltTrain | null = null;
+  private aiTrain: BuiltTrain | null = null;
   private stations: BuiltStationsBundle | null = null;
   private city: BuiltCity | null = null;
   private npcs: BuiltNpcSystem | null = null;
+
+  // Companion AI LRT train running on the LEFT parallel track!
+  private aiS = 0;
+  private aiSpeedMs = 0;
+  private aiDir: RouteDirection = 'forward';
+  private aiMode: 'side_by_side' | 'oncoming' = 'side_by_side';
+  private aiModeTimer = 0;
+  private aiWheelRot = 0;
+  private aiHornCooldown = 0;
+  private aiDistanceToPlayer = 999;
 
   private config: SessionConfig;
   private graphicsQuality: GraphicsQuality = 'medium';
@@ -257,6 +268,11 @@ export class LrtSimulatorEngine {
       this.train.dispose();
       this.train = null;
     }
+    if (this.aiTrain) {
+      this.aiTrain.cars.forEach((c) => this.scene.remove(c));
+      this.aiTrain.dispose();
+      this.aiTrain = null;
+    }
   }
 
   public buildWorld(cfg: SessionConfig): void {
@@ -282,15 +298,36 @@ export class LrtSimulatorEngine {
       cfg.direction === 'forward'
         ? route.stations[route.stations.length - 1]
         : route.stations[0];
-    this.train = buildTrain(cfg.trainId, this.textures, destStation.shortName);
+    this.train = buildTrain(cfg.trainId, this.textures, destStation.shortName, false);
     this.train.cars.forEach((c) => this.scene.add(c));
     this.audio.setTrainId(cfg.trainId);
 
-    // Position train at selected start station
+    // Spawn companion AI LRT train automatically matching the selected route (runs on LEFT parallel track!)
+    const aiDest =
+      cfg.direction === 'forward'
+        ? route.stations[route.stations.length - 1]
+        : route.stations[0];
+    this.aiTrain = buildTrain(cfg.trainId, this.textures, aiDest.shortName, true);
+    this.aiTrain.cars.forEach((c) => this.scene.add(c));
+
+    // Position player train centered symmetrically at selected start station
     const clampedIdx = THREE.MathUtils.clamp(cfg.startStationIndex, 0, route.stations.length - 1);
     this.s = this.track.stationDistances[clampedIdx];
     this.direction = cfg.direction;
     this.trackLine = cfg.direction === 'forward' ? 'A' : 'B';
+
+    // Start AI train visibly running side-by-side just ahead on the left track!
+    const dirSignInit = cfg.direction === 'forward' ? 1 : -1;
+    this.aiDir = cfg.direction;
+    this.aiMode = 'side_by_side';
+    this.aiModeTimer = 0;
+    this.aiS = THREE.MathUtils.clamp(
+      this.s + dirSignInit * 26,
+      this.track.bufferMinS + 68,
+      this.track.bufferMaxS - 68,
+    );
+    this.aiSpeedMs = 0;
+    this.aiHornCooldown = 0;
     this.speedMs = 0;
     this.notch = 0;
     this.emergencyBrake = false;
@@ -323,6 +360,7 @@ export class LrtSimulatorEngine {
     this.missionEnded = false;
 
     this.placeTrainCars(0);
+    this.placeAiTrainCars();
     this.snapCameraImmediate();
     this.emitTelemetry();
   }
@@ -436,8 +474,19 @@ export class LrtSimulatorEngine {
         return;
       }
       const stIdx = this.findCurrentStationZone();
-      if (stIdx === -1) {
+      if (stIdx === -1 || !this.track) {
         this.showAlert('Pintu hanya dapat dibuka di zona peron stasiun.', 'warning', 2.8);
+        this.audio.playAlertTone();
+        return;
+      }
+      const alignErr = Math.abs(this.s - this.track.stationDistances[stIdx]);
+      if (alignErr > 5.5) {
+        this.showAlert(
+          `Pintu tidak sejajar PSD (${alignErr.toFixed(1)} m). Geser hingga ≤ 5.5 m!`,
+          'warning',
+          2.8,
+        );
+        this.audio.playAlertTone();
         return;
       }
       this.doorState = 'opening';
@@ -713,12 +762,14 @@ export class LrtSimulatorEngine {
         this.weather,
         focus,
         GRAPHICS_PRESETS[this.graphicsQuality].rainParticles,
+        this.renderer,
       );
       this.city.setNightFactor(nightFactor);
       this.city.setWetness(rainFactor);
       this.stations.setNightFactor(nightFactor);
       this.city.updateTraffic(dt, 0.65, nightFactor, rainFactor, GRAPHICS_PRESETS[this.graphicsQuality].trafficDensity);
       this.npcs.update(dt, -1, false, 0.65, GRAPHICS_PRESETS[this.graphicsQuality].npcDensity);
+      this.stepAiTrain(dt, nightFactor, rainFactor, true);
 
       // Orbit cinematic camera around front car on menu
       this.freeOrbitYaw += dt * 0.14;
@@ -754,7 +805,9 @@ export class LrtSimulatorEngine {
       d.right.position.z = d.baseRightZ + slide;
     });
     if (stIdx >= 0) {
-      this.stations.setStationDoorProgress(stIdx, this.doorProgress);
+      // Open ONLY the player's platform side PSD (never open track-facing or AI-facing side!)
+      const platformSide: -1 | 1 = this.trackLine === 'A' ? 1 : -1;
+      this.stations.setStationDoorProgress(stIdx, this.doorProgress, platformSide);
     }
 
     // ATO / GoA3 Automatic Driving Mode
@@ -816,11 +869,26 @@ export class LrtSimulatorEngine {
 
     const dirSign = this.direction === 'forward' ? 1 : -1;
     const stepM = this.speedMs * dt;
-    this.s = THREE.MathUtils.clamp(this.s + dirSign * stepM, 18, this.track.totalLength - 18);
+    const halfTrainLen = this.train.spec.carCount * (this.train.spec.carLength + this.train.spec.gap) * 0.5;
+    const safeMinS = this.track.bufferMinS + halfTrainLen + 4;
+    const safeMaxS = this.track.bufferMaxS - halfTrainLen - 4;
+    const nextS = this.s + dirSign * stepM;
+    if (nextS <= safeMinS || nextS >= safeMaxS) {
+      if (this.speedMs > 1.2 && !this.emergencyBrake) {
+        this.emergencyBrake = true;
+        this.emergencyBrakeCount++;
+        this.audio.playAlertTone();
+        this.showAlert('REM BATAS UJUNG REL (BUFFER STOP) AKTIF!', 'danger', 3.0);
+      }
+      this.s = THREE.MathUtils.clamp(nextS, safeMinS, safeMaxS);
+      this.speedMs = 0;
+    } else {
+      this.s = nextS;
+    }
     this.distanceTraveledM += stepM;
     this.wheelRotation += (stepM * dirSign) / 0.42;
 
-    // Speed limit check & alert
+    // Strict ATP Speed limit check & auto-braking
     const speedKmh = this.speedMs * 3.6;
     if (speedKmh > this.maxSpeedRecordedKmh) this.maxSpeedRecordedKmh = speedKmh;
     const overspeed = speedKmh > speedLimitKmh + 2.5;
@@ -834,9 +902,10 @@ export class LrtSimulatorEngine {
           this.showAlert(`MELEBIHI BATAS KECEPATAN (${Math.round(speedKmh)} / ${speedLimitKmh} km/j)`, 'warning', 1.8);
         }
       }
-      // ATP automatic emergency protection if grossly speeding
-      if (speedKmh > speedLimitKmh + 16 && !this.emergencyBrake) {
+      // Strict ATP emergency brake if exceeding limit > 2.6s or +10 km/j over limit!
+      if ((speedKmh > speedLimitKmh + 10 || this.overspeedTimer > 2.6) && !this.emergencyBrake) {
         this.toggleEmergencyBrake();
+        this.showAlert('ATP INTERVENSI: REM DARURAT BATAS KECEPATAN!', 'danger', 2.8);
       }
     } else {
       this.overspeedTimer = 0;
@@ -851,14 +920,6 @@ export class LrtSimulatorEngine {
     ) {
       this.lastAnnouncedStation = nextInfo.idx;
       this.audio.playChimeAndAnnounce(`Perhatian, stasiun berikutnya adalah Stasiun ${nextInfo.name}.`);
-    }
-
-    // Update terminus auto-stop buffer guard
-    if (
-      (this.direction === 'forward' && this.s >= this.track.totalLength - 22) ||
-      (this.direction === 'reverse' && this.s <= 22)
-    ) {
-      this.speedMs = 0;
     }
 
     // Animate train cars, bogie wheels, wipers, driver lever & hand
@@ -886,7 +947,14 @@ export class LrtSimulatorEngine {
     const sigAspect = this.track.updateSignals(this.s, this.direction);
     const focus = this.train.cars[0].position;
     const preset = GRAPHICS_PRESETS[this.graphicsQuality];
-    const { nightFactor, rainFactor } = this.envRig.update(dt, this.timeHour, this.weather, focus, preset.rainParticles);
+    const { nightFactor, rainFactor } = this.envRig.update(
+      dt,
+      this.timeHour,
+      this.weather,
+      focus,
+      preset.rainParticles,
+      this.renderer,
+    );
 
     const rush = isRushHour(this.timeHour) ? 1.0 : 0.35;
     this.city.setNightFactor(nightFactor);
@@ -895,13 +963,16 @@ export class LrtSimulatorEngine {
     this.city.updateTraffic(dt, rush, nightFactor, rainFactor, preset.trafficDensity);
     this.npcs.update(dt, stIdx, this.doorState === 'open' || this.doorState === 'opening', rush, preset.npcDensity);
 
+    // Update companion AI LRT train running on the LEFT parallel track!
+    this.stepAiTrain(dt, nightFactor, rainFactor, false);
+
     // Train headlamps & cab interior lights
     const beamOn = this.lightsOn ? Math.max(nightFactor * 4.5, rainFactor * 2.2) : 0;
-    this.train.headlightSpotLeft.intensity = beamOn;
-    this.train.headlightSpotRight.intensity = beamOn;
-    this.train.headlightsFront.emissiveIntensity = this.lightsOn ? 2.4 : 0.1;
-    this.train.headlightsRear.emissiveIntensity = this.lightsOn ? 1.9 : 0.1;
-    this.train.cabLight.intensity = this.cabLightOn ? 0.55 + nightFactor * 0.65 : 0.08;
+    if (this.train.headlightSpotLeft) this.train.headlightSpotLeft.intensity = beamOn;
+    if (this.train.headlightSpotRight) this.train.headlightSpotRight.intensity = beamOn;
+    this.train.headlightsFront.emissiveIntensity = this.lightsOn ? 2.6 : 0.1;
+    this.train.headlightsRear.emissiveIntensity = this.lightsOn ? 2.1 : 0.1;
+    if (this.train.cabLight) this.train.cabLight.intensity = this.cabLightOn ? 0.55 + nightFactor * 0.65 : 0.08;
     this.train.interiorLights.emissiveIntensity = 0.7 + nightFactor * 0.9;
 
     // Audio synthesizer update
@@ -945,6 +1016,7 @@ export class LrtSimulatorEngine {
     if (!this.track || !this.train) return;
     const spec = this.train.spec;
     const spacing = spec.carLength + spec.gap;
+    const centerBias = ((spec.carCount - 1) * spacing) / 2;
     const dirSign = this.direction === 'forward' ? 1 : -1;
 
     this.suspPhase += dt * (2.5 + this.speedMs * 0.5);
@@ -953,7 +1025,8 @@ export class LrtSimulatorEngine {
     const swayRoll = Math.sin(this.suspPhase * 0.85) * 0.008 * speedFactor;
 
     for (let i = 0; i < this.train.cars.length; i++) {
-      const carS = this.s - dirSign * i * spacing;
+      // Center full trainset symmetrically at this.s so ALL doors align mathematically with station PSDs!
+      const carS = this.s + dirSign * (centerBias - i * spacing);
       this.track.getPointAndFrame(carS, this.trackLine, this._pos, this._tan, this._right);
       const car = this.train.cars[i];
       car.position.set(this._pos.x, this._pos.y + bobY * (i === 0 ? 1 : 0.7), this._pos.z);
@@ -964,6 +1037,123 @@ export class LrtSimulatorEngine {
       );
       car.lookAt(this._lookTarget);
       car.rotateZ(swayRoll);
+    }
+  }
+
+  private placeAiTrainCars(): void {
+    if (!this.track || !this.aiTrain) return;
+    const spec = this.aiTrain.spec;
+    const spacing = spec.carLength + spec.gap;
+    const centerBias = ((spec.carCount - 1) * spacing) / 2;
+    const aiDirSign = this.aiDir === 'forward' ? 1 : -1;
+    // ALWAYS run on the opposite parallel track (mathematically ALWAYS the LEFT track from player's cab!)
+    const aiTrackLine: 'A' | 'B' = this.trackLine === 'A' ? 'B' : 'A';
+
+    for (let i = 0; i < this.aiTrain.cars.length; i++) {
+      const carS = this.aiS + aiDirSign * (centerBias - i * spacing);
+      this.track.getPointAndFrame(carS, aiTrackLine, this._pos, this._tan, this._right);
+      const car = this.aiTrain.cars[i];
+      car.position.copy(this._pos);
+      this._lookTarget.set(
+        this._pos.x + this._tan.x * aiDirSign,
+        this._pos.y + this._tan.y * aiDirSign,
+        this._pos.z + this._tan.z * aiDirSign,
+      );
+      car.lookAt(this._lookTarget);
+    }
+  }
+
+  private stepAiTrain(dt: number, nightFactor: number, rainFactor: number, isMenuPreview: boolean): void {
+    if (!this.track || !this.aiTrain) return;
+    const dirSign = this.direction === 'forward' ? 1 : -1;
+    const halfTrainLen = this.aiTrain.spec.carCount * (this.aiTrain.spec.carLength + this.aiTrain.spec.gap) * 0.5;
+    const safeMin = this.track.bufferMinS + halfTrainLen + 6;
+    const safeMax = this.track.bufferMaxS - halfTrainLen - 6;
+
+    this.aiHornCooldown = Math.max(0, this.aiHornCooldown - dt);
+    this.aiModeTimer += dt;
+
+    // Combined dynamic scheduling: alternate between side-by-side overtaking & oncoming pass!
+    const relAlong = (this.aiS - this.s) * dirSign;
+    if (isMenuPreview) {
+      this.aiDir = this.direction;
+      this.aiMode = 'side_by_side';
+      this.aiSpeedMs = 10.5;
+      this.aiS += dirSign * this.aiSpeedMs * dt;
+      if (Math.abs(this.aiS - this.s) > 160) {
+        this.aiS = this.s - dirSign * 140;
+      }
+    } else if (this.aiMode === 'side_by_side') {
+      this.aiDir = this.direction;
+      const desiredSpeed = Math.max(
+        5.5,
+        Math.min(this.track.getSpeedLimitAt(this.aiS) / 3.6, this.speedMs + (relAlong < 20 ? 3.2 : -1.8)),
+      );
+      this.aiSpeedMs = THREE.MathUtils.damp(this.aiSpeedMs, desiredSpeed, 1.1, dt);
+      this.aiS += dirSign * this.aiSpeedMs * dt;
+
+      // Switch to dramatic oncoming pass every ~34s or if too far behind/ahead
+      if (this.aiModeTimer > 34 || Math.abs(relAlong) > 220) {
+        this.aiMode = 'oncoming';
+        this.aiDir = this.direction === 'forward' ? 'reverse' : 'forward';
+        this.aiModeTimer = 0;
+        const spawnAhead = this.s + dirSign * 260;
+        if (spawnAhead > safeMin && spawnAhead < safeMax) {
+          this.aiS = spawnAhead;
+        } else {
+          this.aiMode = 'side_by_side';
+          this.aiDir = this.direction;
+          this.aiS = THREE.MathUtils.clamp(this.s - dirSign * 110, safeMin, safeMax);
+        }
+      }
+    } else {
+      // Oncoming express train approaching on left parallel track with headlights!
+      const aiDirSign = this.aiDir === 'forward' ? 1 : -1;
+      const targetSpd = Math.min(18.5, this.track.getSpeedLimitAt(this.aiS) / 3.6);
+      this.aiSpeedMs = THREE.MathUtils.damp(this.aiSpeedMs, targetSpd, 1.8, dt);
+      this.aiS += aiDirSign * this.aiSpeedMs * dt;
+
+      // Return to side-by-side overtaking once well past the player
+      if (relAlong < -190 || this.aiModeTimer > 28) {
+        this.aiMode = 'side_by_side';
+        this.aiDir = this.direction;
+        this.aiModeTimer = 0;
+        this.aiS = THREE.MathUtils.clamp(this.s - dirSign * 120, safeMin, safeMax);
+      }
+    }
+
+    this.aiS = THREE.MathUtils.clamp(this.aiS, safeMin, safeMax);
+    this.aiWheelRot += (this.aiSpeedMs * dt) / 0.42;
+    this.aiTrain.bogieWheels.forEach((ws) => {
+      ws.rotation.x = this.aiWheelRot;
+    });
+    this.aiTrain.headlightsFront.emissiveIntensity = 2.6 + nightFactor * 1.4 + rainFactor * 0.6;
+    this.aiTrain.headlightsRear.emissiveIntensity = 2.0 + nightFactor * 1.0;
+    this.aiTrain.interiorLights.emissiveIntensity = 0.75 + nightFactor * 0.85;
+
+    this.placeAiTrainCars();
+
+    // Real spatial audio with Doppler shift + stereo pan + oncoming horn salute!
+    const aiLead = this.aiTrain.cars[0];
+    const dist = this.camera.position.distanceTo(aiLead.position);
+    this.aiDistanceToPlayer = Math.abs(this.aiS - this.s);
+
+    const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+    const toAi = new THREE.Vector3().subVectors(aiLead.position, this.camera.position);
+    const pan = toAi.lengthSq() > 0.01 ? camRight.dot(toAi.clone().normalize()) : -0.6;
+
+    const aiDirSign = this.aiDir === 'forward' ? 1 : -1;
+    const playerVelAlong = this.speedMs * dirSign;
+    const aiVelAlong = this.aiSpeedMs * aiDirSign;
+    const relPosAlong = this.aiS - this.s;
+    const closingSpeedMs = relPosAlong > 0 ? playerVelAlong - aiVelAlong : aiVelAlong - playerVelAlong;
+
+    if (!isMenuPreview) {
+      this.audio.updateAiTrainAudio(pan, dist, this.aiSpeedMs * 3.6, closingSpeedMs);
+      if (this.aiMode === 'oncoming' && dist > 18 && dist < 85 && relAlong > 12 && this.aiHornCooldown <= 0) {
+        this.aiHornCooldown = 14;
+        this.audio.playAiPassHorn(pan, dist);
+      }
     }
   }
 
@@ -1002,7 +1192,8 @@ export class LrtSimulatorEngine {
 
     const halfL = this.train.spec.carLength / 2;
     if (this.cameraMode === 'driver') {
-      this._camDesiredPos.copy(lead.position).addScaledVector(forward, halfL - 1.95).addScaledVector(this._up, 2.58);
+      // Positioned cleanly INSIDE the FrontSide cab nose shell behind the desk for 100% unobstructed windshield view!
+      this._camDesiredPos.copy(lead.position).addScaledVector(forward, halfL - 1.42).addScaledVector(this._up, 2.58);
       this._camDesiredLook
         .copy(this._camDesiredPos)
         .addScaledVector(forward, 26)
@@ -1133,6 +1324,9 @@ export class LrtSimulatorEngine {
       stopErrorsMeters: [...this.stopErrorsMeters],
       overspeedEvents: this.overspeedEvents,
       emergencyBrakeCount: this.emergencyBrakeCount,
+      psdAligned: stIdx >= 0 && Math.abs(alignM) <= 5.5,
+      aiTrainDistanceM: Math.round(this.aiDistanceToPlayer),
+      aiTrainMode: this.aiDistanceToPlayer > 175 ? 'away' : this.aiMode,
     };
     this.callbacks.onTelemetry(snap);
   }

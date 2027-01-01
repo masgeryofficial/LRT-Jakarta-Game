@@ -1,5 +1,9 @@
 import { AudioSettings, TrainId } from './types';
 
+function THREE_CLAMP(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
 /**
  * Spatial 4D Web Audio Engine with authentic multi-layered traction synthesis:
  * - LRT Jabodebek (PT INKA): stepped Siemens-like VVVF-IGBT inverter modulation + heavy viaduct rumble
@@ -32,6 +36,14 @@ export class LrtAudioEngine {
   private cityGain: GainNode | null = null;
   private brakeOsc: OscillatorNode | null = null;
   private brakeGain: GainNode | null = null;
+
+  // Spatial AI Companion Train (left parallel track) audio bus with Doppler pitch shift
+  private aiPanner: StereoPannerNode | null = null;
+  private aiFilter: BiquadFilterNode | null = null;
+  private aiGain: GainNode | null = null;
+  private aiOsc: OscillatorNode | null = null;
+  private aiRollGain: GainNode | null = null;
+  private aiRollFilter: BiquadFilterNode | null = null;
 
   private noiseBuffer: AudioBuffer | null = null;
   private trainId: TrainId = 'jabodebek_inka';
@@ -198,6 +210,44 @@ export class LrtAudioEngine {
       cityFilter.connect(this.cityGain);
       this.cityGain.connect(this.envGain);
       citySrc.start();
+
+      // Spatial AI companion LRT train bus (left parallel track!)
+      this.aiGain = this.ctx.createGain();
+      this.aiGain.gain.value = 0;
+      this.aiFilter = this.ctx.createBiquadFilter();
+      this.aiFilter.type = 'lowpass';
+      this.aiFilter.frequency.value = 1800;
+      this.aiPanner = this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : null;
+      this.aiGain.connect(this.aiFilter);
+      if (this.aiPanner) {
+        this.aiPanner.pan.value = -0.65;
+        this.aiFilter.connect(this.aiPanner);
+        this.aiPanner.connect(this.exteriorBus);
+      } else {
+        this.aiFilter.connect(this.exteriorBus);
+      }
+      this.aiOsc = this.ctx.createOscillator();
+      this.aiOsc.type = 'triangle';
+      this.aiOsc.frequency.value = 180;
+      const aiOscGain = this.ctx.createGain();
+      aiOscGain.gain.value = 0.24;
+      this.aiOsc.connect(aiOscGain);
+      aiOscGain.connect(this.aiGain);
+      this.aiOsc.start();
+
+      const aiRollSrc = this.ctx.createBufferSource();
+      aiRollSrc.buffer = this.noiseBuffer;
+      aiRollSrc.loop = true;
+      this.aiRollFilter = this.ctx.createBiquadFilter();
+      this.aiRollFilter.type = 'bandpass';
+      this.aiRollFilter.frequency.value = 210;
+      this.aiRollFilter.Q.value = 0.6;
+      this.aiRollGain = this.ctx.createGain();
+      this.aiRollGain.gain.value = 0.5;
+      aiRollSrc.connect(this.aiRollFilter);
+      this.aiRollFilter.connect(this.aiRollGain);
+      this.aiRollGain.connect(this.aiGain);
+      aiRollSrc.start();
 
       this.initialized = true;
       this.applySettings(this.settings);
@@ -380,30 +430,138 @@ export class LrtAudioEngine {
     });
   }
 
-  public playHorn(): void {
+  /**
+   * Realistic spatial audio for the companion LRT train moving on the left parallel track.
+   * Includes inverse-distance rolloff, stereo panning, air absorption, & real Doppler pitch shift!
+   */
+  public updateAiTrainAudio(pan: number, distanceM: number, aiSpeedKmh: number, closingSpeedMs: number): void {
+    if (!this.initialized || !this.ctx || this.ctx.state !== 'running') return;
+    if (!this.aiGain || !this.aiFilter || !this.aiOsc || !this.aiRollFilter) return;
+
+    const now = this.ctx.currentTime;
+    const clampedDist = Math.max(4.5, distanceM);
+    const atten = clampedDist > 165 ? 0 : Math.pow(Math.max(0, 1 - clampedDist / 165), 1.75);
+    const sr = Math.min(1, Math.abs(aiSpeedKmh) / 80);
+
+    // Classic acoustic Doppler shift: c = 343 m/s
+    const c = 343;
+    const vRel = THREE_CLAMP(closingSpeedMs, -48, 48);
+    const doppler = c / (c - vRel);
+
+    const baseFreq = this.trainId === 'jabodebek_inka' ? 140 + sr * 460 : 105 + sr * 520;
+    this.aiOsc.frequency.setTargetAtTime(baseFreq * doppler, now, 0.06);
+    this.aiRollFilter.frequency.setTargetAtTime((120 + sr * 340) * doppler, now, 0.08);
+    this.aiFilter.frequency.setTargetAtTime(Math.max(360, 2600 * (1 - clampedDist / 185)), now, 0.08);
+    this.aiGain.gain.setTargetAtTime(atten * (0.14 + sr * 0.42), now, 0.08);
+    if (this.aiPanner) {
+      this.aiPanner.pan.setTargetAtTime(THREE_CLAMP(pan, -0.92, 0.92), now, 0.08);
+    }
+  }
+
+  public playAiPassHorn(pan = -0.6, distanceM = 35): void {
+    if (distanceM > 140 || this.settings.muted) return;
+    const scale = Math.max(0.12, 1 - distanceM / 145) * 0.52;
+    this.playHorn(pan, scale, true);
+  }
+
+  /**
+   * Authentic multi-harmonic formant-filtered LRT air horn synthesis (no copyright recordings):
+   * - PT INKA (LRT Jabodebek): heavy 3-chime pneumatic chord (C#4 / F4 / G#4) with air blast transient + echo
+   * - Hyundai Rotem (LRT Jakarta): sharper 2-tone urban horn (A4 / C#5) with metallic horn-bell resonance
+   */
+  public playHorn(pan = 0, gainScale = 1.0, isDistant = false): void {
     this.unlock();
     if (!this.ctx || !this.exteriorBus || this.settings.muted) return;
     const now = this.ctx.currentTime;
-    // Authentic dual-chord Indonesian LRT air horn
-    const freqs = this.trainId === 'jabodebek_inka' ? [349.2, 440.0, 523.2] : [329.6, 415.3];
-    freqs.forEach((f, i) => {
-      const osc = this.ctx!.createOscillator();
-      const g = this.ctx!.createGain();
-      const filter = this.ctx!.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 1650;
-      osc.type = 'sawtooth';
-      osc.frequency.value = f;
-      g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(i === 2 ? 0.07 : 0.14, now + 0.055);
-      g.gain.setValueAtTime(i === 2 ? 0.06 : 0.13, now + 0.68);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.96);
-      osc.connect(filter);
-      filter.connect(g);
-      g.connect(this.exteriorBus!);
-      osc.start(now);
-      osc.stop(now + 1.0);
-    });
+
+    const hornBus = this.ctx.createGain();
+    hornBus.gain.value = gainScale;
+
+    let dest: AudioNode = this.exteriorBus;
+    if (this.ctx.createStereoPanner) {
+      const sp = this.ctx.createStereoPanner();
+      sp.pan.value = THREE_CLAMP(pan, -0.92, 0.92);
+      hornBus.connect(sp);
+      sp.connect(dest);
+    } else {
+      hornBus.connect(dest);
+    }
+
+    // 1. Initial compressed-air valve burst transient
+    if (this.noiseBuffer) {
+      const air = this.ctx.createBufferSource();
+      air.buffer = this.noiseBuffer;
+      const airFilt = this.ctx.createBiquadFilter();
+      airFilt.type = 'bandpass';
+      airFilt.frequency.value = isDistant ? 950 : 1550;
+      airFilt.Q.value = 1.2;
+      const airG = this.ctx.createGain();
+      airG.gain.setValueAtTime(0.001, now);
+      airG.gain.linearRampToValueAtTime(0.18, now + 0.025);
+      airG.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      air.connect(airFilt);
+      airFilt.connect(airG);
+      airG.connect(hornBus);
+      air.start(now);
+      air.stop(now + 0.16);
+    }
+
+    // 2. Horn bell resonant chord synthesis with natural detuning
+    const chord =
+      this.trainId === 'jabodebek_inka'
+        ? [
+            { f: 277.2, g: 0.22 }, // C#4 heavy chime
+            { f: 349.2, g: 0.19 }, // F4 mid chime
+            { f: 415.3, g: 0.15 }, // G#4 bright chime
+          ]
+        : [
+            { f: 440.0, g: 0.2 },  // A4 crisp urban tone
+            { f: 554.4, g: 0.17 }, // C#5 bright upper tone
+          ];
+
+    const dur = isDistant ? 0.58 : 0.88;
+    const playBlast = (startTime: number, level: number, cutoff: number) => {
+      chord.forEach(({ f, g: amp }) => {
+        if (!this.ctx) return;
+        const bellFilter = this.ctx.createBiquadFilter();
+        bellFilter.type = 'bandpass';
+        bellFilter.frequency.value = f * 2.15;
+        bellFilter.Q.value = 1.65;
+
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = cutoff;
+
+        const masterVoice = this.ctx.createGain();
+        masterVoice.gain.setValueAtTime(0.001, startTime);
+        masterVoice.gain.linearRampToValueAtTime(amp * level, startTime + 0.045);
+        masterVoice.gain.setValueAtTime(amp * level * 0.92, startTime + dur * 0.72);
+        masterVoice.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+
+        // Two slightly detuned oscillators recreate real brass-reed air horn beating!
+        [-2.2, 1.8].forEach((det, idx) => {
+          if (!this.ctx) return;
+          const osc = this.ctx.createOscillator();
+          osc.type = idx === 0 ? 'sawtooth' : 'triangle';
+          osc.frequency.setValueAtTime(f + det * 0.25, startTime);
+          osc.frequency.linearRampToValueAtTime(f + det * 0.1, startTime + 0.08);
+          osc.connect(bellFilter);
+          osc.connect(lp);
+          osc.start(startTime);
+          osc.stop(startTime + dur + 0.06);
+        });
+
+        bellFilter.connect(masterVoice);
+        lp.connect(masterVoice);
+        masterVoice.connect(hornBus);
+      });
+    };
+
+    // Main horn blast + soft elevated concrete viaduct urban echo tail!
+    playBlast(now, 1.0, isDistant ? 1400 : 2400);
+    if (!isDistant) {
+      playBlast(now + 0.21, 0.22, 1150);
+    }
   }
 
   public playDoorSlide(open: boolean): void {

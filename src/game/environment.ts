@@ -12,6 +12,7 @@ export interface EnvironmentRig {
     weather: WeatherType,
     focusPos: THREE.Vector3,
     rainMaxParticles: number,
+    renderer?: THREE.WebGLRenderer,
   ) => { nightFactor: number; rainFactor: number };
   dispose: () => void;
 }
@@ -19,26 +20,26 @@ export interface EnvironmentRig {
 export function createEnvironmentRig(scene: THREE.Scene, isSoftwareGl: boolean): EnvironmentRig {
   const group = new THREE.Group();
 
-  // Warm key directional light (sun / moon) following train focus for crisp local shadows
-  const sunLight = new THREE.DirectionalLight(0xfff4d6, 2.2);
+  // Warm key directional light following train focus for crisp local shadows
+  const sunLight = new THREE.DirectionalLight(0xfff4d6, 2.25);
   sunLight.castShadow = !isSoftwareGl;
-  sunLight.shadow.mapSize.set(1024, 1024);
+  sunLight.shadow.mapSize.set(isSoftwareGl ? 512 : 1024, isSoftwareGl ? 512 : 1024);
   sunLight.shadow.camera.near = 5;
-  sunLight.shadow.camera.far = 260;
-  sunLight.shadow.camera.left = -85;
-  sunLight.shadow.camera.right = 85;
-  sunLight.shadow.camera.top = 85;
-  sunLight.shadow.camera.bottom = -85;
-  sunLight.shadow.bias = -0.0005;
+  sunLight.shadow.camera.far = 280;
+  sunLight.shadow.camera.left = -95;
+  sunLight.shadow.camera.right = 95;
+  sunLight.shadow.camera.top = 95;
+  sunLight.shadow.camera.bottom = -95;
+  sunLight.shadow.bias = -0.00045;
   sunLight.shadow.normalBias = 0.03;
   group.add(sunLight, sunLight.target);
 
-  // Cool sky / warm ground hemisphere fill (never flat white ambient alone)
+  // Cool sky / warm ground hemisphere fill
   const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x3b4252, 0.85);
   group.add(hemiLight);
 
   // Soft rim fill opposite sun
-  const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.45);
+  const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.48);
   rimLight.position.set(-80, 60, -80);
   group.add(rimLight);
 
@@ -57,6 +58,22 @@ export function createEnvironmentRig(scene: THREE.Scene, isSoftwareGl: boolean):
   const fog = new THREE.FogExp2(0x9abde0, 0.0012);
   scene.fog = fog;
   scene.background = new THREE.Color(0x88b5e0);
+
+  // Procedural PMREM environment map generator for real metallic clearcoat & window glass reflections!
+  let pmremGen: THREE.PMREMGenerator | null = null;
+  let envRT: THREE.WebGLRenderTarget | null = null;
+  let lastEnvKey = '';
+  const envScene = new THREE.Scene();
+  const envSkyMat = new THREE.MeshBasicMaterial({ color: 0x87b6e0, side: THREE.BackSide });
+  const envGroundMat = new THREE.MeshBasicMaterial({ color: 0x454e59 });
+  const envSunMat = new THREE.MeshBasicMaterial({ color: 0xfff8db });
+  const envDome = new THREE.Mesh(new THREE.SphereGeometry(20, 14, 10), envSkyMat);
+  const envFloor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), envGroundMat);
+  envFloor.rotation.x = -Math.PI / 2;
+  envFloor.position.y = -4;
+  const envSun = new THREE.Mesh(new THREE.SphereGeometry(2.6, 8, 8), envSunMat);
+  envSun.position.set(10, 12, 6);
+  envScene.add(envDome, envFloor, envSun);
 
   // Procedural Rain particle system centered around the camera/train
   const maxDrops = 1650;
@@ -95,15 +112,14 @@ export function createEnvironmentRig(scene: THREE.Scene, isSoftwareGl: boolean):
     weather: WeatherType,
     focusPos: THREE.Vector3,
     rainMaxParticles: number,
+    renderer?: THREE.WebGLRenderer,
   ): { nightFactor: number; rainFactor: number } => {
     const h = ((timeHour % 24) + 24) % 24;
-    // Sun elevation angle (-1 midnight .. +1 noon)
     const sunAngle = ((h - 6) / 12) * Math.PI;
     const sunElev = Math.sin(sunAngle);
     const isDay = sunElev > 0;
     const nightFactor = THREE.MathUtils.clamp(1 - THREE.MathUtils.smoothstep(sunElev, -0.18, 0.25), 0, 1);
 
-    // Base sky color by time of day
     if (h >= 5 && h < 7.5) {
       const t = (h - 5) / 2.5;
       skyColor.copy(nightSky).lerp(dawnSky, THREE.MathUtils.clamp(t * 1.4, 0, 1)).lerp(daySky, Math.max(0, t - 0.35) / 0.65);
@@ -116,30 +132,46 @@ export function createEnvironmentRig(scene: THREE.Scene, isSoftwareGl: boolean):
       skyColor.copy(nightSky);
     }
 
-    // Blend sky for weather
     let rainFactor = 0;
-    let fogDensity = 0.00085 + nightFactor * 0.0004;
+    let fogDensity = 0.0008 + nightFactor * 0.00038;
     if (weather === 'berawan') {
       skyColor.lerp(cloudySky, 0.35 * (1 - nightFactor * 0.65));
-      fogDensity = 0.0012;
+      fogDensity = 0.00115;
     } else if (weather === 'mendung') {
       skyColor.lerp(cloudySky, 0.68 * (1 - nightFactor * 0.5));
-      fogDensity = 0.0018;
+      fogDensity = 0.00175;
     } else if (weather === 'hujan') {
       rainFactor = 1;
       skyColor.lerp(rainySky, 0.78 * (1 - nightFactor * 0.35));
-      fogDensity = 0.0028;
+      fogDensity = 0.0026;
     } else if (weather === 'kabut') {
       skyColor.lerp(fogSky, 0.72 * (1 - nightFactor * 0.4));
-      fogDensity = 0.0046;
+      fogDensity = 0.0044;
     }
 
     (scene.background as THREE.Color).copy(skyColor);
     fog.color.copy(skyColor);
     fog.density = fogDensity;
 
-    // Position sun & moon relative to focusPos
-    const sunDist = 140;
+    // Refresh procedural PMREM reflection map when hour bucket or weather changes!
+    if (renderer && !isSoftwareGl) {
+      const envKey = `${Math.floor(h * 2)}_${weather}`;
+      if (envKey !== lastEnvKey) {
+        lastEnvKey = envKey;
+        if (!pmremGen) pmremGen = new THREE.PMREMGenerator(renderer);
+        envSkyMat.color.copy(skyColor);
+        envGroundMat.color.setHex(nightFactor > 0.6 ? 0x151c29 : 0x454f5e);
+        envSun.visible = isDay && rainFactor < 0.7;
+        envSunMat.color.setHex(h < 7.2 || h > 16.8 ? 0xffb380 : 0xfff8db);
+        const old = envRT;
+        envRT = pmremGen.fromScene(envScene, 0.04);
+        scene.environment = envRT.texture;
+        scene.environmentIntensity = nightFactor > 0.7 ? 0.5 : 0.88;
+        old?.dispose();
+      }
+    }
+
+    const sunDist = 145;
     const skyR = 950;
     const sx = Math.cos(sunAngle);
     const sy = Math.sin(sunAngle);
@@ -152,21 +184,20 @@ export function createEnvironmentRig(scene: THREE.Scene, isSoftwareGl: boolean):
     if (isDay) {
       sunLight.position.set(focusPos.x + sx * sunDist, Math.max(30, sy * sunDist), focusPos.z + 65);
       sunLight.color.set(h < 7.2 || h > 16.8 ? 0xffb380 : 0xfff6e0);
-      sunLight.intensity = THREE.MathUtils.lerp(2.3, 0.9, rainFactor * 0.85 + (weather === 'mendung' ? 0.55 : 0));
+      sunLight.intensity = THREE.MathUtils.lerp(2.4, 0.92, rainFactor * 0.85 + (weather === 'mendung' ? 0.55 : 0));
       hemiLight.color.set(weather === 'hujan' ? 0x64748b : 0x93c5fd);
       hemiLight.groundColor.set(0x3f4752);
-      hemiLight.intensity = THREE.MathUtils.lerp(0.9, 0.52, rainFactor * 0.5);
+      hemiLight.intensity = THREE.MathUtils.lerp(0.92, 0.52, rainFactor * 0.5);
     } else {
       sunLight.position.set(focusPos.x - sx * sunDist, 95, focusPos.z + 65);
       sunLight.color.set(0x9bb8eb);
-      sunLight.intensity = 0.42;
+      sunLight.intensity = 0.44;
       hemiLight.color.set(0x1e293b);
       hemiLight.groundColor.set(0x0f172a);
-      hemiLight.intensity = 0.34;
+      hemiLight.intensity = 0.36;
     }
     sunLight.target.position.copy(focusPos);
 
-    // Rain animation
     rainPoints.visible = rainFactor > 0.05;
     if (rainPoints.visible) {
       rainPoints.position.set(focusPos.x, focusPos.y - 12, focusPos.z);
@@ -196,6 +227,14 @@ export function createEnvironmentRig(scene: THREE.Scene, isSoftwareGl: boolean):
     rainPoints,
     update,
     dispose: () => {
+      envRT?.dispose();
+      pmremGen?.dispose();
+      envDome.geometry.dispose();
+      envSkyMat.dispose();
+      envFloor.geometry.dispose();
+      envGroundMat.dispose();
+      envSun.geometry.dispose();
+      envSunMat.dispose();
       rainGeo.dispose();
       rainMat.dispose();
       sunDisc.geometry.dispose();

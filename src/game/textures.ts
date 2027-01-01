@@ -47,6 +47,7 @@ export interface ProceduralTexturePack {
   jabodebekLivery: THREE.CanvasTexture;
   jakartaLivery: THREE.CanvasTexture;
   krlLivery: THREE.CanvasTexture;
+  noiseBarrierMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -430,93 +431,94 @@ function makeJabodebekLiveryTexture() {
   c.height = 512;
   const ctx = c.getContext('2d')!;
 
-  // Pearl metallic white body gradient
+  // Brushed silver-white metallic side body matching PT INKA TS 02 photo reference
   const bodyGrad = ctx.createLinearGradient(0, 0, 0, 512);
-  bodyGrad.addColorStop(0, '#e5eaf0');
-  bodyGrad.addColorStop(0.18, '#f8fafc');
-  bodyGrad.addColorStop(0.75, '#eef2f6');
-  bodyGrad.addColorStop(1, '#d1d8e0');
+  bodyGrad.addColorStop(0, '#cfd6dd');
+  bodyGrad.addColorStop(0.14, '#e9edf2');
+  bodyGrad.addColorStop(0.66, '#dfe5ec');
+  bodyGrad.addColorStop(1, '#c3ccd6');
   ctx.fillStyle = bodyGrad;
   ctx.fillRect(0, 0, 2048, 512);
 
-  // Dark upper cantrail trim
-  ctx.fillStyle = '#181e29';
-  ctx.fillRect(0, 0, 2048, 48);
-  ctx.fillStyle = '#b91c1c';
-  ctx.fillRect(0, 48, 2048, 12);
+  // Subtle horizontal brushed-metal streaks
+  ctx.fillStyle = 'rgba(255,255,255,0.06)';
+  for (let y = 0; y < 512; y += 6) {
+    ctx.fillRect(0, y, 2048, 2);
+  }
 
-  // Sleek continuous black panoramic window mask
-  ctx.fillStyle = '#0f141d';
-  ctx.fillRect(0, 118, 2048, 188);
+  // Bright red roof-edge cantrail stripe (prominent in Photo 1!)
+  ctx.fillStyle = '#d3202a';
+  ctx.fillRect(0, 0, 2048, 62);
+  ctx.fillStyle = '#991b1b';
+  ctx.fillRect(0, 62, 2048, 8);
 
-  // PT INKA signature dynamic red-maroon sweeping lower band
-  ctx.fillStyle = '#c81e2b';
-  ctx.fillRect(0, 368, 2048, 66);
-  // Subtle metallic dark-red lower stripe
-  ctx.fillStyle = '#881337';
-  ctx.fillRect(0, 434, 2048, 14);
+  // White reveal band above windows
+  ctx.fillStyle = '#eef2f6';
+  ctx.fillRect(0, 70, 2048, 42);
 
-  // Sweeping angular corner chevrons
-  ctx.fillStyle = '#c81e2b';
-  ctx.beginPath();
-  ctx.moveTo(0, 306);
-  ctx.lineTo(310, 306);
-  ctx.lineTo(420, 372);
-  ctx.lineTo(0, 372);
-  ctx.closePath();
-  ctx.fill();
+  // Dark tinted panoramic window band
+  ctx.fillStyle = '#121822';
+  ctx.fillRect(0, 112, 2048, 178);
 
-  ctx.beginPath();
-  ctx.moveTo(2048, 306);
-  ctx.lineTo(1738, 306);
-  ctx.lineTo(1628, 372);
-  ctx.lineTo(2048, 372);
-  ctx.closePath();
-  ctx.fill();
+  // Crisp narrow white separator line below windows
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fillRect(0, 290, 2048, 18);
 
-  // Dark slate lower skirt
-  ctx.fillStyle = '#1e2430';
-  ctx.fillRect(0, 448, 2048, 64);
+  // Continuous wide signature bright red waist stripe (wraps full length!)
+  ctx.fillStyle = '#d3202a';
+  ctx.fillRect(0, 308, 2048, 112);
+  // Crisp thin white lower pinstripe
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 420, 2048, 20);
 
-  // Crisp operator typography
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '800 38px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('LRT JABODEBEK', 862, 415);
-  ctx.font = '700 22px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#cbd5e1';
-  ctx.fillText('PT INKA · GoA 3', 1320, 488);
-  ctx.fillText('KAI', 66, 412);
+  // Dark charcoal-slate lower skirt & equipment shadow
+  ctx.fillStyle = '#1c222d';
+  ctx.fillRect(0, 440, 2048, 72);
 
-  // 3 realistic double sliding plug doors per car side
-  const doorPositions = [330, 954, 1578];
+  // Operator stencil
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.font = '800 32px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('LRT JABODEBEK', 560, 378);
+  ctx.font = '700 18px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillText('PT INKA · KAI', 1420, 480);
+
+  // 3 flush brushed-metal double sliding plug doors matching Photo 1
+  const doorPositions = [322, 950, 1578];
   doorPositions.forEach((dx) => {
-    // Door frame recess
-    ctx.fillStyle = '#dbe2ea';
-    ctx.fillRect(dx, 108, 140, 340);
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(dx, 108, 140, 340);
-    // Center rubber gasket
-    ctx.fillStyle = '#111827';
-    ctx.fillRect(dx + 66, 108, 8, 340);
-    // Red lower livery continuity on doors
-    ctx.fillStyle = '#c81e2b';
-    ctx.fillRect(dx + 3, 368, 134, 66);
-    ctx.fillStyle = '#881337';
-    ctx.fillRect(dx + 3, 434, 134, 12);
-    // Door safety yellow warning stripe
-    ctx.fillStyle = '#facc15';
-    ctx.fillRect(dx + 8, 336, 52, 8);
-    ctx.fillRect(dx + 80, 336, 52, 8);
-    // Door recessed glass windows with subtle sky glint
+    // Black outer rubber gasket
+    ctx.fillStyle = '#141821';
+    ctx.fillRect(dx - 8, 78, 158, 362);
+    // Silver brushed door leaves
+    ctx.fillStyle = '#dfe5ec';
+    ctx.fillRect(dx, 86, 142, 346);
+    // Center gasket seam
+    ctx.fillStyle = '#0f141c';
+    ctx.fillRect(dx + 68, 86, 6, 346);
+    // Red lower waist stripe continues across doors
+    ctx.fillStyle = '#d3202a';
+    ctx.fillRect(dx, 308, 142, 112);
+    // Thin white lower stripe
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(dx, 420, 142, 12);
+    // Dual tall vertical door glass panels
     [dx + 12, dx + 82].forEach((wx) => {
-      const g = ctx.createLinearGradient(wx, 134, wx + 46, 290);
-      g.addColorStop(0, '#1e3a5f');
-      g.addColorStop(0.45, '#0f172a');
+      const g = ctx.createLinearGradient(wx, 118, wx + 48, 282);
+      g.addColorStop(0, '#364d63');
+      g.addColorStop(0.5, '#111827');
       g.addColorStop(1, '#1e293b');
       ctx.fillStyle = g;
-      ctx.fillRect(wx, 134, 46, 156);
+      ctx.fillRect(wx, 118, 48, 164);
     });
+    // Blue wheelchair accessibility decal near lower corner of door
+    ctx.fillStyle = '#0284c7';
+    ctx.fillRect(dx + 16, 326, 26, 26);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(dx + 29, 339, 7, 0, Math.PI * 2);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
   });
 
   // Wide tinted passenger side windows
@@ -555,84 +557,96 @@ function makeJakartaLiveryTexture() {
   c.height = 512;
   const ctx = c.getContext('2d')!;
 
+  // Warm silver-champagne pearl body matching Hyundai Rotem LRT Jakarta Photo 2
   const bodyGrad = ctx.createLinearGradient(0, 0, 0, 512);
-  bodyGrad.addColorStop(0, '#ffffff');
-  bodyGrad.addColorStop(0.8, '#f1f5f9');
-  bodyGrad.addColorStop(1, '#dbe2ea');
+  bodyGrad.addColorStop(0, '#f3efe9');
+  bodyGrad.addColorStop(0.28, '#e8dfd5');
+  bodyGrad.addColorStop(0.76, '#d9c6b3');
+  bodyGrad.addColorStop(1, '#b6987a');
   ctx.fillStyle = bodyGrad;
   ctx.fillRect(0, 0, 2048, 512);
 
-  // Dark slate roof frame
+  // Dark upper cantrail trim
+  ctx.fillStyle = '#202632';
+  ctx.fillRect(0, 0, 2048, 38);
+
+  // Bright red roof accent ribbon
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(0, 38, 2048, 12);
+
+  // Clean dark smoked glass window strip
+  ctx.fillStyle = '#181e28';
+  ctx.fillRect(0, 126, 2048, 174);
+
+  // Red horizontal trim line beneath windows
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(0, 300, 2048, 14);
+
+  // Signature curved/angled red door-end accent slashes matching Photo 2
+  ctx.fillStyle = '#dc2626';
+  ctx.beginPath();
+  ctx.moveTo(0, 74);
+  ctx.lineTo(140, 74);
+  ctx.lineTo(295, 434);
+  ctx.lineTo(210, 434);
+  ctx.lineTo(70, 118);
+  ctx.lineTo(0, 118);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(2048, 74);
+  ctx.lineTo(1908, 74);
+  ctx.lineTo(1753, 434);
+  ctx.lineTo(1838, 434);
+  ctx.lineTo(1978, 118);
+  ctx.lineTo(2048, 118);
+  ctx.closePath();
+  ctx.fill();
+
+  // Warm bronze-champagne lower skirt panel
+  ctx.fillStyle = '#ad8e70';
+  ctx.fillRect(0, 434, 2048, 78);
+
   ctx.fillStyle = '#1f2937';
-  ctx.fillRect(0, 0, 2048, 40);
+  ctx.font = '800 30px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('LRT JAKARTA', 580, 384);
+  ctx.font = '700 18px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillText('HYUNDAI ROTEM', 92, 480);
 
-  // Clean dark glass band
-  ctx.fillStyle = '#111827';
-  ctx.fillRect(0, 128, 2048, 174);
-
-  // Signature stylized Garuda wing diagonal red stripes near nose & rear
-  ctx.fillStyle = '#dc2626';
-  for (let i = 0; i < 5; i++) {
-    ctx.beginPath();
-    ctx.moveTo(30 + i * 54, 444);
-    ctx.lineTo(220 + i * 54, 304);
-    ctx.lineTo(252 + i * 54, 304);
-    ctx.lineTo(62 + i * 54, 444);
-    ctx.closePath();
-    ctx.fill();
-  }
-  for (let i = 0; i < 3; i++) {
-    ctx.beginPath();
-    ctx.moveTo(1740 + i * 54, 444);
-    ctx.lineTo(1920 + i * 54, 304);
-    ctx.lineTo(1950 + i * 54, 304);
-    ctx.lineTo(1770 + i * 54, 444);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  // Horizontal red waist accent
-  ctx.fillStyle = '#dc2626';
-  ctx.fillRect(0, 384, 2048, 56);
-
-  // Lower charcoal skirt
-  ctx.fillStyle = '#334155';
-  ctx.fillRect(0, 440, 2048, 72);
-
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '800 38px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('LRT JAKARTA', 884, 424);
-  ctx.font = '700 22px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#e2e8f0';
-  ctx.fillText('HYUNDAI ROTEM', 88, 484);
-
-  // 3 sliding doors with prominent white-and-red Hyundai Rotem frame
+  // 3 flush sliding doors with warm red framing & bronze lower skirt (matching Photo 2!)
   [335, 954, 1572].forEach((dx) => {
-    ctx.fillStyle = '#e2e8f0';
-    ctx.fillRect(dx, 108, 142, 334);
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(dx, 108, 142, 334);
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(dx + 68, 108, 6, 334);
-    ctx.fillStyle = '#dc2626';
-    ctx.fillRect(dx + 3, 384, 136, 56);
+    ctx.fillStyle = '#e5dbd0';
+    ctx.fillRect(dx, 92, 144, 342);
+    // Red outer accent vertical framing
+    ctx.fillStyle = '#c81e2b';
+    ctx.fillRect(dx - 8, 92, 10, 342);
+    ctx.fillRect(dx + 142, 92, 10, 342);
+    // Dark rubber gasket center seam
+    ctx.fillStyle = '#141923';
+    ctx.fillRect(dx + 69, 92, 6, 342);
+    // Warm grey-bronze recessed doors glass
     [dx + 14, dx + 82].forEach((wx) => {
-      const g = ctx.createLinearGradient(wx, 134, wx, 294);
-      g.addColorStop(0, '#3b5978');
-      g.addColorStop(1, '#0f172a');
+      const g = ctx.createLinearGradient(wx, 128, wx, 294);
+      g.addColorStop(0, '#3a4a5e');
+      g.addColorStop(1, '#111827');
       ctx.fillStyle = g;
-      ctx.fillRect(wx, 134, 46, 160);
+      ctx.fillRect(wx, 128, 48, 166);
     });
   });
 
-  // Passenger windows
-  [85, 535, 735, 1152, 1352, 1775].forEach((wx) => {
+  // Wide tinted passenger side windows with thin metallic mullions
+  [105, 535, 735, 1152, 1352, 1765].forEach((wx) => {
     const wg = ctx.createLinearGradient(wx, 142, wx, 286);
-    wg.addColorStop(0, '#3a5673');
-    wg.addColorStop(1, '#0f172a');
+    wg.addColorStop(0, '#3b5169');
+    wg.addColorStop(0.5, '#111827');
+    wg.addColorStop(1, '#1f2937');
     ctx.fillStyle = wg;
-    ctx.fillRect(wx, 142, 156, 144);
+    ctx.fillRect(wx, 142, 152, 144);
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(wx, 142, 152, 144);
   });
 
   return finalizeColorTex(c, 1, 1);
@@ -697,19 +711,116 @@ export function createStationSignTexture(
   return tex;
 }
 
+function makeNoiseBarrierTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#b4b9be';
+  ctx.fillRect(0, 0, 512, 128);
+  // Concrete base parapet lower band
+  ctx.fillStyle = '#9aa1a8';
+  ctx.fillRect(0, 74, 512, 54);
+  // Horizontal rail beam
+  ctx.fillStyle = '#64748b';
+  ctx.fillRect(0, 68, 512, 8);
+  ctx.fillRect(0, 6, 512, 7);
+  // Vertical acoustic louver slats matching Photo 1 viaduct railing
+  ctx.fillStyle = '#475569';
+  for (let x = 0; x < 512; x += 14) {
+    ctx.fillRect(x, 12, 5, 56);
+  }
+  ctx.fillStyle = '#d1d5db';
+  for (let x = 5; x < 512; x += 14) {
+    ctx.fillRect(x, 12, 6, 56);
+  }
+  return finalizeColorTex(c, 2, 1);
+}
+
+export function createKaiInfinityLogoTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 512, 128);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'italic 900 76px "Plus Jakarta Sans", sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('KAI', 82, 66);
+  // Stylized infinity loop next to KAI matching Photo 1
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.ellipse(320, 64, 34, 20, -0.15, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(376, 64, 34, 20, 0.15, 0, Math.PI * 2);
+  ctx.stroke();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = cachedAnisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createHyundaiRotemLogoTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 512, 128);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '700 28px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('HYUNDAI', 214, 46);
+  ctx.font = 'italic 800 54px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('Rotem', 274, 88);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = cachedAnisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createTrainNumberDecalTexture(label: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = 'rgba(241,245,249,0.9)';
+  ctx.fillRect(10, 8, 236, 48);
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 34px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 128, 34);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = cachedAnisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createLedBoardTexture(destination: string, accentHex: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 96;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#05070b';
+  ctx.fillStyle = '#04060a';
   ctx.fillRect(0, 0, 512, 96);
-  ctx.fillStyle = accentHex;
-  ctx.fillRect(10, 14, 10, 68);
-  ctx.fillStyle = '#fbbf24';
-  ctx.font = 'bold 34px "JetBrains Mono", monospace';
+  // Subtle LED matrix grid
+  ctx.fillStyle = 'rgba(255,60,30,0.08)';
+  for (let y = 6; y < 92; y += 8) {
+    for (let x = 8; x < 504; x += 8) {
+      ctx.fillRect(x, y, 4, 4);
+    }
+  }
+  const isRed = accentHex.toLowerCase().includes('c8') || accentHex.toLowerCase().includes('dc');
+  ctx.fillStyle = isRed ? '#ff453a' : '#fbbf24';
+  ctx.font = 'bold 42px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(destination.toUpperCase(), 32, 49, 465);
+  ctx.fillText(destination.toUpperCase().slice(0, 12), 256, 50, 472);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -731,6 +842,7 @@ export function createProceduralTexturePack(): ProceduralTexturePack {
   const jabodebekLivery = makeJabodebekLiveryTexture();
   const jakartaLivery = makeJakartaLiveryTexture();
   const krlLivery = makeKrlLiveryTexture();
+  const noiseBarrierMap = makeNoiseBarrierTexture();
 
   const all: THREE.CanvasTexture[] = [
     concrete.map,
@@ -751,6 +863,7 @@ export function createProceduralTexturePack(): ProceduralTexturePack {
     jabodebekLivery,
     jakartaLivery,
     krlLivery,
+    noiseBarrierMap,
   ];
 
   return {
@@ -772,6 +885,7 @@ export function createProceduralTexturePack(): ProceduralTexturePack {
     jabodebekLivery,
     jakartaLivery,
     krlLivery,
+    noiseBarrierMap,
     dispose: () => {
       all.forEach((t) => t.dispose());
     },
