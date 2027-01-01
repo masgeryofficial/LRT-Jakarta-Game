@@ -226,22 +226,22 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     metalness: 0.1,
   });
 
-  // Clean 6m chords with minimal overlap + alternating micro Y offset => ZERO coplanar Z-fighting flicker!
-  const segLen = 6;
+  // Dense 4m chords with generous butt overlaps => seamless gap-free viaducts & curved rails
+  const segLen = 4;
   const segCount = Math.ceil(totalLength / segLen);
   const up = new THREE.Vector3(0, 1, 0);
 
-  const deckBaseGeo = new THREE.BoxGeometry(9.6, 0.92, segLen + 0.08);
+  const deckBaseGeo = new THREE.BoxGeometry(9.6, 0.92, segLen + 0.18);
   const deckBaseInst = new THREE.InstancedMesh(deckBaseGeo, concreteMat, segCount);
   deckBaseInst.receiveShadow = true;
 
-  const centerWalkGeo = new THREE.BoxGeometry(1.05, 0.34, segLen + 0.06);
+  const centerWalkGeo = new THREE.BoxGeometry(1.05, 0.34, segLen + 0.16);
   const centerWalkInst = new THREE.InstancedMesh(centerWalkGeo, darkConcreteMat, segCount);
 
-  const uWingGeo = new THREE.BoxGeometry(0.46, 1.32, segLen + 0.08);
+  const uWingGeo = new THREE.BoxGeometry(0.46, 1.32, segLen + 0.18);
   const uWingInst = new THREE.InstancedMesh(uWingGeo, concreteMat, segCount * 2);
 
-  const barrierGeo = new THREE.BoxGeometry(0.22, 1.38, segLen + 0.06);
+  const barrierGeo = new THREE.BoxGeometry(0.22, 1.38, segLen + 0.16);
   const barrierInst = new THREE.InstancedMesh(barrierGeo, barrierMat, segCount * 2);
 
   // Expansion joint dark seam markers seated cleanly below railbed without fighting top deck slab
@@ -250,10 +250,10 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
   const jointMat = new THREE.MeshStandardMaterial({ color: 0x262d38, roughness: 0.92 });
   const jointInst = new THREE.InstancedMesh(jointGeo, jointMat, jointCount);
 
-  // Steel rails & 750V DC third rail shrouds with tight butt joints (no Z-fighting flash!)
-  const railGeo = new THREE.BoxGeometry(0.11, 0.18, segLen + 0.04);
+  // Steel rails & 750V DC third rail shrouds with continuous flush overlap (zero gaps on curves!)
+  const railGeo = new THREE.BoxGeometry(0.11, 0.18, segLen + 0.14);
   const railInst = new THREE.InstancedMesh(railGeo, railMat, segCount * 4);
-  const thirdRailGeo = new THREE.BoxGeometry(0.16, 0.2, segLen + 0.04);
+  const thirdRailGeo = new THREE.BoxGeometry(0.16, 0.2, segLen + 0.14);
   const thirdRailInst = new THREE.InstancedMesh(thirdRailGeo, thirdRailCoverMat, segCount * 2);
 
   // Concrete piers spaced every 30m
@@ -265,8 +265,8 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
   const pierCapGeo = createTaperedPierCapGeometry();
   const pierCapInst = new THREE.InstancedMesh(pierCapGeo, concreteMat, pierCount);
 
-  // Concrete sleepers spaced every 2.8m
-  const sleeperSpacing = 2.8;
+  // Concrete sleepers spaced every 2.2m
+  const sleeperSpacing = 2.2;
   const sleeperCount = Math.floor(totalLength / sleeperSpacing);
   const sleeperGeo = new THREE.BoxGeometry(2.35, 0.12, 0.36);
   const sleeperInst = new THREE.InstancedMesh(sleeperGeo, sleeperMat, sleeperCount * 2);
@@ -325,8 +325,8 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
     right.crossVectors(tan, up).normalize();
     const inStation = isInsideStation(sMid);
     const inSwitch = isInsideSwitch(sMid);
-    const alt = i % 2 === 0 ? 0 : -0.012; // Break coplanar depth overlap on adjacent chords
-    const altRail = i % 2 === 0 ? 0 : -0.002;
+    const alt = i % 2 === 0 ? 0 : -0.012; // Break coplanar depth overlap on adjacent deck slabs
+    const altRail = 0; // Keep running railheads 100% flush along entire corridor
 
     // U-girder lower slab
     dummy.position.set(pos.x, pos.y - 0.46 + alt, pos.z);
@@ -675,7 +675,18 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
       const gBulb = new THREE.Mesh(bulbGeo, greenMat);
       gBulb.position.set(0, 3.52, 0.18);
 
-      sigGroup.add(mast, housing, rBulb, yBulb, gBulb);
+      // Rear-facing repeater aspect bulbs so bidirectional operations always see signal aspects clearly
+      const rBulbB = new THREE.Mesh(bulbGeo, redMat);
+      rBulbB.position.set(0, 4.18, -0.18);
+      rBulbB.rotation.y = Math.PI;
+      const yBulbB = new THREE.Mesh(bulbGeo, yellowMat);
+      yBulbB.position.set(0, 3.85, -0.18);
+      yBulbB.rotation.y = Math.PI;
+      const gBulbB = new THREE.Mesh(bulbGeo, greenMat);
+      gBulbB.position.set(0, 3.52, -0.18);
+      gBulbB.rotation.y = Math.PI;
+
+      sigGroup.add(mast, housing, rBulb, yBulb, gBulb, rBulbB, yBulbB, gBulbB);
       group.add(sigGroup);
       signals.push({ s, side, greenMat, yellowMat, redMat });
     });
@@ -801,20 +812,46 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
   ): SignalAspect => {
     let aheadAspect: SignalAspect = 'green';
     let minAhead = Infinity;
+    const endStartS = stationDistances[0];
+    const endLastS = stationDistances[stationDistances.length - 1];
+
     for (const sig of signals) {
       const occS = sig.side === trackLine ? trainS : aiTrackLine === sig.side ? aiS : undefined;
       let aspect: SignalAspect = 'green';
+
       if (occS !== undefined) {
         const forwardSign = sig.side === 'A' ? 1 : -1;
         const distFromOcc = (sig.s - occS) * forwardSign;
-        if (distFromOcc < 0 && distFromOcc > -95) aspect = 'red';
-        else if (distFromOcc > 0 && distFromOcc < 120) aspect = 'yellow';
-      }
-      for (const sd of stationDistances) {
-        if (Math.abs(sig.s - sd) < 95 && Math.abs(trainS - sd) < 180 && sig.side === trackLine) {
+        if (distFromOcc < 0 && distFromOcc > -130) {
+          aspect = 'red';
+        } else if (distFromOcc > 0 && distFromOcc < 240) {
           aspect = 'yellow';
         }
       }
+
+      // Buffer stop protection near route ends
+      if (aspect !== 'red') {
+        if (sig.side === 'A' && sig.s > bufferMaxS - 130) aspect = 'red';
+        else if (sig.side === 'B' && sig.s < bufferMinS + 130) aspect = 'red';
+      }
+
+      // Reversed wesel crossover protection (turnout diverging caution / interlock)
+      for (const sw of switchZones) {
+        if (sw.position === 'reversed') {
+          const swMid = (sw.startS + sw.endS) * 0.5;
+          const distToSw = Math.abs(sig.s - swMid);
+          if (distToSw < 95) aspect = 'red';
+          else if (distToSw < 175 && aspect === 'green') aspect = 'yellow';
+        }
+      }
+
+      // Terminus approach caution
+      if (aspect === 'green') {
+        const nearStartTerm = sig.side === 'B' && Math.abs(sig.s - endStartS) < 180;
+        const nearEndTerm = sig.side === 'A' && Math.abs(sig.s - endLastS) < 180;
+        if (nearStartTerm || nearEndTerm) aspect = 'yellow';
+      }
+
       sig.redMat.color.setHex(aspect === 'red' ? 0xef4444 : 0x2a0808);
       sig.yellowMat.color.setHex(aspect === 'yellow' ? 0xf59e0b : 0x2b2005);
       sig.greenMat.color.setHex(aspect === 'green' ? 0x22c55e : 0x062614);

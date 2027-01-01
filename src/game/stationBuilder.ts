@@ -34,7 +34,7 @@ const STATION_LENGTH = 114;
 const STATION_HALF_LEN = STATION_LENGTH / 2;
 const CURVE_SEGMENTS = 24;
 const SEG_LEN = STATION_LENGTH / CURVE_SEGMENTS; // 4.75m
-const SEG_MESH_LEN = SEG_LEN + 0.65; // Overlap prevents hairline gaps on outer radius of tight curves
+const SEG_MESH_LEN = SEG_LEN + 0.85; // Generous overlap eliminates hairline gaps on tight curves
 
 const PLAT_INNER_EDGE = 4.55; // ~0.58m–0.63m comfortable safety gap from train body sides
 const PLAT_WIDTH = 4.80; // Spans ±4.55m .. ±9.35m
@@ -240,6 +240,8 @@ export function buildAllStations(
   const beams: Placement[] = [];
   const psdPillars: Placement[] = [];
   const endScreens: Placement[] = [];
+  const endScreenRails: Placement[] = [];
+  const endScreenBands: Placement[] = [];
   const benches: Placement[] = [];
   const gates: Placement[] = [];
   const tvms: Placement[] = [];
@@ -278,7 +280,9 @@ export function buildAllStations(
 
   const psdPillarGeo = trackGeo(new THREE.BoxGeometry(0.14, 2.02, 0.16));
   const psdLeafGeo = trackGeo(new THREE.BoxGeometry(0.075, 1.92, 0.84));
-  const endScreenSegGeo = trackGeo(new THREE.BoxGeometry(0.08, 2.0, 4.4));
+  const endScreenSegGeo = trackGeo(new THREE.BoxGeometry(0.08, 1.96, 1.0));
+  const endScreenRailGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.09, 1.0));
+  const endScreenBandGeo = trackGeo(new THREE.BoxGeometry(0.095, 0.055, 1.0));
 
   const benchGeo = trackGeo(new THREE.BoxGeometry(0.65, 0.48, 3.6));
   const gateGeo = trackGeo(new THREE.BoxGeometry(2.6, 0.95, 1.1));
@@ -539,11 +543,51 @@ export function buildAllStations(
       stGroup.add(doorFrame);
     });
 
-    // Fixed curved end safety glass screens strictly outside outermost PSD pillar (±48.13m)
-    [-54.8, -50.5, 50.5, 54.8].forEach((ez) => {
-      const fr = sampleLevelFrame(sDist + ez);
+    // Continuous fixed platform safety glass panels sealing EVERY gap between PSD doorways (-57m .. +57m)
+    const sortedDoors = [...doorCentersZ].sort((a, b) => a - b);
+    const fixedSpans: Array<[number, number]> = [];
+    let spanCursor = -STATION_HALF_LEN;
+    const DOOR_BAY_HALF = 0.95;
+    for (const dz of sortedDoors) {
+      const gapEnd = dz - DOOR_BAY_HALF;
+      if (gapEnd - spanCursor > 0.12) {
+        fixedSpans.push([spanCursor, gapEnd]);
+      }
+      spanCursor = Math.max(spanCursor, dz + DOOR_BAY_HALF);
+    }
+    if (STATION_HALF_LEN - spanCursor > 0.12) {
+      fixedSpans.push([spanCursor, STATION_HALF_LEN]);
+    }
+
+    fixedSpans.forEach(([zA, zB]) => {
+      const totalSpan = zB - zA;
+      const subCount = Math.max(1, Math.round(totalSpan / 2.2));
+      const subLen = totalSpan / subCount;
+      for (let sIdx = 0; sIdx < subCount; sIdx++) {
+        const zMid = zA + (sIdx + 0.5) * subLen;
+        const fr = sampleLevelFrame(sDist + zMid);
+        const segScale = new THREE.Vector3(1, 1, subLen + 0.08);
+        [-1, 1].forEach((sideNum) => {
+          const px = sideNum * PSD_X;
+          pushPlacement(endScreens, fr.pos, fr.quat, px, 2.18, 0, { scale: segScale });
+          pushPlacement(endScreenRails, fr.pos, fr.quat, px, 3.16, 0, { scale: segScale });
+          pushPlacement(endScreenRails, fr.pos, fr.quat, px, 1.24, 0, { scale: segScale });
+          pushPlacement(endScreenBands, fr.pos, fr.quat, px, 1.96, 0, { scale: segScale });
+        });
+        if (sIdx > 0) {
+          const jointZ = zA + sIdx * subLen;
+          const jFr = sampleLevelFrame(sDist + jointZ);
+          [-1, 1].forEach((sideNum) => {
+            pushPlacement(psdPillars, jFr.pos, jFr.quat, sideNum * PSD_X, 2.18, 0);
+          });
+        }
+      }
+    });
+    // Outer station-end corner mullions sealing platform tips cleanly
+    [-STATION_HALF_LEN, STATION_HALF_LEN].forEach((tipZ) => {
+      const fr = sampleLevelFrame(sDist + tipZ);
       [-1, 1].forEach((sideNum) => {
-        pushPlacement(endScreens, fr.pos, fr.quat, sideNum * PSD_X, 2.18, 0);
+        pushPlacement(psdPillars, fr.pos, fr.quat, sideNum * PSD_X, 2.18, 0);
       });
     });
 
@@ -638,6 +682,8 @@ export function buildAllStations(
   buildInst(beams, beamGeo, steelFrameMat);
   buildInst(psdPillars, psdPillarGeo, steelFrameMat);
   const endScreenIm = buildInst(endScreens, endScreenSegGeo, psdGlassStdMat, false, 4);
+  buildInst(endScreenRails, endScreenRailGeo, psdTrimMat);
+  buildInst(endScreenBands, endScreenBandGeo, psdSafetyBandMat);
 
   [escIm, liftIm, backGlassIm, skyIm].forEach((m) => {
     if (m) glassCanopyInstMeshes.push(m);
@@ -653,7 +699,7 @@ export function buildAllStations(
   buildInst(stopBoards, stopBoardGeo, stopBoardMat);
 
   const setNightFactor = (factor: number) => {
-    sharedLightsMat.emissiveIntensity = 0.25 + factor * 1.9;
+    sharedLightsMat.emissiveIntensity = 0.28 + factor * 2.4;
   };
 
   const setGraphicsQuality = (quality: GraphicsQuality, isSoftwareGl = false) => {

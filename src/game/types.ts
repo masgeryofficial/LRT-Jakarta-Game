@@ -8,6 +8,8 @@ export type WeatherType = 'cerah' | 'berawan' | 'mendung' | 'hujan' | 'kabut';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
 
+export type TrafficCondition = 'auto' | 'lancar' | 'ramai' | 'macet';
+
 export type DrivingMode = 'manual' | 'ato';
 
 export type DoorState = 'closed' | 'opening' | 'open' | 'closing';
@@ -172,6 +174,8 @@ export interface ControlSettings {
   invertCameraDrag: boolean;
   sensitivity: number;
   autoAnnouncement: boolean;
+  trafficCondition: TrafficCondition;
+  screenRecordMode: boolean;
 }
 
 export interface SaveProgress {

@@ -178,6 +178,8 @@ export default function App() {
       initialSave.controls.sensitivity,
       initialSave.controls.autoAnnouncement,
       initialSave.controls.cameraDragEnabled ?? true,
+      initialSave.controls.trafficCondition ?? 'auto',
+      initialSave.controls.screenRecordMode ?? false,
     );
 
     engineRef.current = engine;
@@ -274,6 +276,8 @@ export default function App() {
       c.sensitivity,
       c.autoAnnouncement,
       c.cameraDragEnabled ?? true,
+      c.trafficCondition ?? 'auto',
+      c.screenRecordMode ?? false,
     );
     setProgress((prev) => {
       const next = { ...prev, controls: c };

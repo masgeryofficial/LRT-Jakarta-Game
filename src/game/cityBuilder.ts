@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GraphicsQuality, RouteDef } from './types';
+import { GraphicsQuality, RouteDef, TrafficCondition } from './types';
 import { BuiltTrack } from './trackBuilder';
 import { ProceduralTexturePack } from './textures';
 
@@ -46,6 +46,7 @@ export interface BuiltCity {
     densityScale: number,
     playerS?: number,
     drawDistance?: number,
+    trafficCondition?: TrafficCondition,
   ) => void;
   setGraphicsQuality: (quality: GraphicsQuality) => void;
   setNightFactor: (factor: number) => void;
@@ -173,14 +174,57 @@ function makeVehicleMesh(
   } else if (type === 'transjakarta') {
     const whiteTop = new THREE.Mesh(
       new THREE.BoxGeometry(wid + 0.04, h * 0.42, len),
-      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.38 }),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.36 }),
     );
     whiteTop.position.y = 0.4 + h * 0.76;
-    const winBand = new THREE.Mesh(new THREE.BoxGeometry(wid + 0.06, 0.74, len - 0.6), glassMat);
-    winBand.position.y = 2.08;
-    const acPod = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.26, 2.2), new THREE.MeshStandardMaterial({ color: 0xe2e8f0 }));
-    acPod.position.set(0, 0.4 + h + 0.12, 0);
-    g.add(whiteTop, winBand, acPod);
+    const orangeBand = new THREE.Mesh(
+      new THREE.BoxGeometry(wid + 0.05, 0.24, len - 0.1),
+      new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.38 }),
+    );
+    orangeBand.position.y = 0.4 + h * 0.48;
+    const winBand = new THREE.Mesh(new THREE.BoxGeometry(wid + 0.06, 0.74, len - 0.5), glassMat);
+    winBand.position.y = 2.1;
+    const acPod1 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.26, 2.1), new THREE.MeshStandardMaterial({ color: 0xe2e8f0 }));
+    acPod1.position.set(0, 0.4 + h + 0.12, -2.2);
+    const acPod2 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.26, 2.1), new THREE.MeshStandardMaterial({ color: 0xe2e8f0 }));
+    acPod2.position.set(0, 0.4 + h + 0.12, 2.0);
+    g.add(whiteTop, orangeBand, winBand, acPod1, acPod2);
+  } else if (type === 'city_bus') {
+    const creamTop = new THREE.Mesh(
+      new THREE.BoxGeometry(wid + 0.04, h * 0.44, len),
+      new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.42 }),
+    );
+    creamTop.position.y = 0.4 + h * 0.76;
+    const winBand = new THREE.Mesh(new THREE.BoxGeometry(wid + 0.06, 0.72, len - 0.5), glassMat);
+    winBand.position.y = 2.05;
+    const acPod = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.22, 1.8), new THREE.MeshStandardMaterial({ color: 0xcbd5e1 }));
+    acPod.position.set(0, 0.4 + h + 0.1, 0);
+    g.add(creamTop, winBand, acPod);
+  } else if (type === 'truck') {
+    const cabColors = [0xdc2626, 0x0284c7, 0xf59e0b, 0x16a34a];
+    const cabColor = cabColors[Math.floor(rand() * cabColors.length)];
+    const cab = new THREE.Mesh(
+      new THREE.BoxGeometry(wid * 0.94, h * 0.64, 2.05),
+      new THREE.MeshStandardMaterial({ color: cabColor, roughness: 0.35, metalness: 0.25 }),
+    );
+    cab.position.set(0, 0.4 + h * 0.46, len * 0.5 - 1.15);
+    const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(wid * 0.86, 0.58, 0.12), glassMat);
+    cabGlass.position.set(0, 0.4 + h * 0.62, len * 0.5 - 0.11);
+    const cargo = new THREE.Mesh(
+      new THREE.BoxGeometry(wid + 0.04, h * 0.72, len - 2.35),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6, metalness: 0.18 }),
+    );
+    cargo.position.set(0, 0.4 + h * 0.58, -1.05);
+    g.add(cab, cabGlass, cargo);
+  } else if (type === 'logistics') {
+    const cargo = new THREE.Mesh(
+      new THREE.BoxGeometry(wid + 0.04, h * 0.66, len - 1.55),
+      new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.55 }),
+    );
+    cargo.position.set(0, 0.4 + h * 0.56, -0.75);
+    const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(wid * 0.82, 0.5, 0.12), glassMat);
+    cabGlass.position.set(0, 0.4 + h * 0.54, len * 0.5 - 0.1);
+    g.add(cargo, cabGlass);
   } else if (type === 'ambulance') {
     const redStripe = new THREE.Mesh(
       new THREE.BoxGeometry(wid + 0.04, 0.3, len - 0.2),
@@ -442,7 +486,17 @@ export function buildJakartaCity(
       y.position.set(sx, 6.2, 0.22);
       const gr = new THREE.Mesh(new THREE.CircleGeometry(0.2, 8), gM);
       gr.position.set(sx, 5.65, 0.22);
-      gate.add(boxG, r, y, gr);
+      // Reverse-facing lenses so vehicles approaching from opposite direction see signal state
+      const rB = new THREE.Mesh(new THREE.CircleGeometry(0.2, 8), rM);
+      rB.position.set(sx, 6.75, -0.22);
+      rB.rotation.y = Math.PI;
+      const yB = new THREE.Mesh(new THREE.CircleGeometry(0.2, 8), yM);
+      yB.position.set(sx, 6.2, -0.22);
+      yB.rotation.y = Math.PI;
+      const grB = new THREE.Mesh(new THREE.CircleGeometry(0.2, 8), gM);
+      grB.position.set(sx, 5.65, -0.22);
+      grB.rotation.y = Math.PI;
+      gate.add(boxG, r, y, gr, rB, yB, grB);
     });
 
     const halte = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.9, 14), tjMat);
@@ -1160,7 +1214,7 @@ export function buildJakartaCity(
   ];
 
   // Partition vehicles into 6 dedicated non-overlapping directional lanes (dir ±1, lane 0..2)
-  const maxVehicles = 108;
+  const maxVehicles = 128;
   const laneBuckets: MovingVehicle[][] = [[], [], [], [], [], []];
   const vehicles: MovingVehicle[] = [];
   for (let i = 0; i < maxVehicles; i++) {
@@ -1225,6 +1279,7 @@ export function buildJakartaCity(
     densityScale: number,
     playerS = track.totalLength * 0.5,
     drawDistance = 1450,
+    trafficCondition: TrafficCondition = 'auto',
   ) => {
     simClock += dt;
     textures.waterMap.offset.y += dt * 0.14;
@@ -1254,12 +1309,25 @@ export function buildJakartaCity(
     });
 
     const glow = Math.max(nightFactor, rainFactor * 0.7);
-    vehicleHeadMat.color.setRGB(0.85 + glow * 0.15, 0.85 + glow * 0.12, 0.75 + glow * 0.1);
+    vehicleHeadMat.color.setRGB(0.86 + glow * 0.14, 0.86 + glow * 0.12, 0.78 + glow * 0.12);
+
+    const effectiveCond: 'lancar' | 'ramai' | 'macet' =
+      trafficCondition === 'auto'
+        ? rushFactor > 0.88
+          ? 'macet'
+          : rushFactor > 0.52
+            ? 'ramai'
+            : 'lancar'
+        : trafficCondition;
+
+    const condDensity = effectiveCond === 'macet' ? 1.0 : effectiveCond === 'ramai' ? 0.76 : 0.44;
+    const condSpeedMul = effectiveCond === 'macet' ? 0.36 : effectiveCond === 'ramai' ? 0.85 : 1.18;
+    const condHeadway = effectiveCond === 'macet' ? 3.0 : effectiveCond === 'ramai' ? 6.2 : 9.0;
 
     const qualityFactor = currentQuality === 'low' ? 0.55 : currentQuality === 'medium' ? 0.8 : 1.0;
     const activeCount = Math.min(
       maxVehicles,
-      Math.round(maxVehicles * (0.48 + rushFactor * 0.45) * densityScale * qualityFactor),
+      Math.max(18, Math.round(maxVehicles * condDensity * densityScale * qualityFactor)),
     );
     const activeCullRadius = Math.max(700, Math.min(drawDistance * 0.85, 1650));
 
@@ -1303,21 +1371,20 @@ export function buildJakartaCity(
         if (leader !== v) {
           let gapAhead = v.dir === 1 ? leader.s - v.s : v.s - leader.s;
           if (gapAhead < 0) gapAhead += track.totalLength;
-          const minSafeGap = (v.lengthM + leader.lengthM) * 0.5 + 6.5;
+          const minSafeGap = (v.lengthM + leader.lengthM) * 0.5 + condHeadway;
           if (gapAhead < minSafeGap) {
             mustSlowOrStop = true;
           } else if (gapAhead < minSafeGap + 14) {
-            capSpeed = Math.min(capSpeed, leader.currentSpeed * 0.92);
+            capSpeed = Math.min(capSpeed, Math.max(2.2, leader.currentSpeed * 0.92));
           }
         }
 
-        const rainSlow = 1 - rainFactor * 0.2;
-        const rushSlow = 1 - rushFactor * 0.22;
-        const targetSpeed = mustSlowOrStop ? 0 : capSpeed * rainSlow * rushSlow;
+        const rainSlow = 1 - rainFactor * 0.18;
+        const targetSpeed = mustSlowOrStop ? 0 : capSpeed * condSpeedMul * rainSlow;
         v.currentSpeed = THREE.MathUtils.damp(v.currentSpeed, targetSpeed, 4.2, dt);
 
         v.tailMat.color.setHex(
-          mustSlowOrStop || v.currentSpeed < targetSpeed - 1.5
+          mustSlowOrStop || v.currentSpeed < 2.2 || v.currentSpeed < targetSpeed - 1.5
             ? 0xff1f1f
             : nightFactor > 0.35
               ? 0xdc2626
@@ -1353,10 +1420,10 @@ export function buildJakartaCity(
   };
 
   const setNightFactor = (factor: number) => {
-    glassMat.emissiveIntensity = factor * 1.18;
-    aptMat.emissiveIntensity = factor * 0.92;
-    commMat.emissiveIntensity = factor * 0.95;
-    lampBulbMat.emissiveIntensity = 0.1 + factor * 2.2;
+    glassMat.emissiveIntensity = factor * 1.45;
+    aptMat.emissiveIntensity = factor * 1.15;
+    commMat.emissiveIntensity = factor * 1.18;
+    lampBulbMat.emissiveIntensity = 0.14 + factor * 2.8;
   };
 
   const setWetness = (rainFactor: number) => {

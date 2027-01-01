@@ -59,10 +59,12 @@ if (cmp(nextVersion, current) <= 0) {
 pkg.version = nextVersion;
 fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
 
-// 2. Sync favicon cache-buster query strings in index.html
+// 2. Sync app-version meta & favicon cache-buster query strings in index.html
 if (fs.existsSync(indexPath)) {
   const html = fs.readFileSync(indexPath, 'utf8');
-  const updatedHtml = html.replace(/(\?v=)\d+\.\d+\.\d+/g, `$1${nextVersion}`);
+  const updatedHtml = html
+    .replace(/(<meta\s+name="app-version"\s+content=")\d+\.\d+\.\d+(")/gi, `$1${nextVersion}$2`)
+    .replace(/(\?v=)\d+\.\d+\.\d+/g, `$1${nextVersion}`);
   fs.writeFileSync(indexPath, updatedHtml, 'utf8');
 }
 

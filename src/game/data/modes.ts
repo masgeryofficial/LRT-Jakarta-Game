@@ -317,6 +317,8 @@ export const DEFAULT_SAVE: SaveProgress = {
     invertCameraDrag: false,
     sensitivity: 1.0,
     autoAnnouncement: true,
+    trafficCondition: 'auto',
+    screenRecordMode: false,
   },
 };
 

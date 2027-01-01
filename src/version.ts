@@ -6,7 +6,7 @@ export interface ChangelogEntry {
   changes: string[];
 }
 
-const FALLBACK_VERSION = '1.1.2';
+const FALLBACK_VERSION = '1.1.3';
 
 /**
  * Single source of truth Semantic Versioning:
@@ -18,21 +18,40 @@ export const APP_VERSION: string =
   typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : FALLBACK_VERSION;
 export const APP_NAME = 'LRT Jakarta & Jabodebek Simulator 4D';
 export const APP_RELEASE_CHANNEL = 'Stabil';
-export const FACEBOOK_MAS_GERY_URL = 'https://www.facebook.com/masgeryofficial';
 export const FACEBOOK_MAS_GERY_NAME = 'Mas Gery';
+export const FACEBOOK_MAS_GERY_URL = 'https://www.facebook.com/masgeryofficial';
 
 export const LATEST_FEATURES_HIGHLIGHT: string[] = [
-  'Mode Penumpang realistis dengan kendali otomatis ATO, pilihan sudut kursi/jendela, layar digital PIDS aktif, penumpang duduk & berdiri tanpa tembus, serta kamera kabin diam bebas goyangan.',
-  'Kaca peron PSD & fasade stasiun transparan reflektif tajam lengkap dengan bingkai aluminium.',
-  'Mode Tantangan 4 tingkat kesulitan (Easy, Normal, Hard, Expert) dengan keramaian jam sibuk, misi dinamis antarstasiun, poin acak 10+ dan penalti disiplin.',
-  'Perluasan jarak realistis Harjamukti–Dukuh Atas BNI (dengan Patung Pancoran terlihat jelas) serta Pegangsaan Dua–Manggarai.',
-  'Detail Stasiun Matraman (Mie Gacoan & kompleks GOR/olahraga) dan lanskap asimetris bolak-balik Manggarai–Matraman beserta jalur KRL Commuter Line dan kendaraan jalan raya tertata per lajur.',
-  'Mode Karier dengan Tutorial Interaktif 6 Tahap wajib aksi + tangga misi XP & Level Masinis.',
-  'Mode Pelatihan interaktif dengan indikator kelulusan, umpan balik kesalahan + cara perbaikan, dan rapor evaluasi akhir.',
-  'Menu Aplikasi → Info, tombol Layar Penuh di HUD permainan, dukungan instalasi PWA mode standalone, serta optimasi performa grafis Low hingga Ultra.',
+  'Karakter manusia pria dan wanita realistis beranimasi berjalan, berdiri, duduk, dan mengantre di seluruh sudut stasiun, peron, ruang tunggu, concourse, serta trotoar.',
+  'Perbaikan pintu & partisi interior seluruh gerbong LRT Jakarta & Jabodebek dengan bingkai berongga dan kaca jendela bening tanpa tumpang-tindih.',
+  'Panel kaca peron & PSD tersambung rapat tanpa celah dari ujung ke ujung peron.',
+  'Visual malam hari seimbang: langit gradasi malam berbintang & halo bulan, lampu sorot depan terang jauh, lampu belakang merah nyata, penerangan interior gerbong & peron, serta gedung/jalan menyala.',
+  'Kamera kabin masinis & penumpang terkunci rapat ke matriks gerbong sehingga stabil tanpa maju-mundur sendiri maupun jitter.',
+  'Pengumuman bahasa Indonesia khusus Stasiun Akhir (menjelang tiba & saat sampai) dengan prefetch agar bebas jeda audio.',
+  'Lalu lintas jalan raya lengkap (TransJakarta, bus kota, mobil, taksi, truk, motor) dengan kondisi Otomatis, Lancar, Ramai, dan Macet mematuhi lampu lalu lintas dua arah.',
+  'Rel layang lebih rapat tanpa celah, sistem sinyal blok LRT akurat (merah/kuning/hijau + wesel), serta sakelar Mode Screen Record & Auto FPS untuk rekaman layar mulus.',
 ];
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '1.1.3',
+    date: '2027-01-01',
+    type: 'PATCH',
+    title: 'Upgrade Realisme Malam, Pintu & Kaca Tanpa Celah, Lalu Lintas Dinamis, Stabilitas Kamera & Mode Screen Record',
+    changes: [
+      'Memperbarui kerumunan NPC dengan karakter manusia pria & wanita realistis di setiap sudut peron, ruang tunggu, bangku duduk, concourse bawah, serta trotoar lengkap dengan animasi berjalan, menunggu, mengobrol, dan naik/turun kereta.',
+      'Membangun ulang daun pintu seluruh gerbong LRT Jakarta & Jabodebek dengan bingkai berongga nyata, karet pemisah, kaca jendela bening tanpa tumpang-tindih, dan sekat kabin berjendela.',
+      'Menyambungkan rapat seluruh kaca pengaman tepi peron (PSD) dari ujung -57 m hingga +57 m tanpa celah antarkaca.',
+      'Memperkuat lampu utama depan kereta, menambahkan lampu belakang merah serta lampu interior gerbong dan peron stasiun yang terang seimbang saat malam hari.',
+      'Menyempurnakan visual malam hari dengan kubah langit gradasi malam, gugusan bintang, halo bulan, pencahayaan lingkungan seimbang, dan jendela gedung perkotaan.',
+      'Mengunci posisi kamera kabin masinis, penumpang, dan interior langsung ke transformasi gerbong sehingga bebas pergeseran maju-mundur di tikungan maupun tanjakan.',
+      'Menambahkan pengumuman bahasa Indonesia khusus stasiun akhir sebelum tiba & saat tiba sesuai rute/arah aktif disertai prefetch Web Audio.',
+      'Menghadirkan armada jalan raya (TransJakarta, bus kota, mobil, taksi, truk, logistik, ambulans, polisi, motor) dengan pengaturan kondisi Lancar, Ramai, Macet, dan Otomatis jam sibuk serta lampu lalu lintas dua arah.',
+      'Merapatkan sambungan segmen rel layang (4 m chord) tanpa celah dan menyempurnakan sinyal blok LRT untuk okupansi kereta, ujung rel, dan wesel.',
+      'Menambahkan Mode Screen Record & Auto FPS + penjadwalan audio berbasis Web Audio clock agar rekaman layar di Android maupun PC tetap halus dan sinkron.',
+      'Menyatukan sistem versi otomatis V1.1.3 ke seluruh metadata aplikasi, PWA, dan changelog.',
+    ],
+  },
   {
     version: '1.1.2',
     date: '2027-01-01',

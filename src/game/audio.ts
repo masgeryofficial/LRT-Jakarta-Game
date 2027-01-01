@@ -790,11 +790,12 @@ export class LrtAudioEngine {
         resolve();
         return;
       }
+      const baseTime = this.ctx.currentTime;
       const notes: [number, number, number] =
         this.trainId === 'jabodebek_inka' ? [659.25, 523.25, 783.99] : [587.33, 739.99, 880.0];
       notes.forEach((f, idx) => {
         if (!this.ctx || !this.paBus) return;
-        const start = this.ctx.currentTime + idx * 0.22;
+        const start = baseTime + idx * 0.22;
         const osc = this.ctx.createOscillator();
         const overtone = this.ctx.createOscillator();
         const g = this.ctx.createGain();
@@ -817,8 +818,37 @@ export class LrtAudioEngine {
         osc.stop(start + 0.45);
         overtone.stop(start + 0.45);
       });
-      window.setTimeout(resolve, 680);
+
+      // Audio-clock-locked silent carrier guarantees voice starts on exact Web Audio sample boundary (A/V sync under recording)
+      let resolved = false;
+      const finish = () => {
+        if (resolved) return;
+        resolved = true;
+        resolve();
+      };
+      const guard = window.setTimeout(finish, 920);
+      try {
+        const syncOsc = this.ctx.createOscillator();
+        const zeroGain = this.ctx.createGain();
+        zeroGain.gain.value = 0;
+        syncOsc.connect(zeroGain);
+        zeroGain.connect(this.paBus);
+        syncOsc.onended = () => {
+          window.clearTimeout(guard);
+          finish();
+        };
+        syncOsc.start(baseTime);
+        syncOsc.stop(baseTime + 0.66);
+      } catch {
+        // Fallback to guard timeout
+      }
     });
+  }
+
+  public prefetchVoice(text: string, style?: string): void {
+    if (!this.initialized || !this.ctx || this.settings.muted || this.settings.announcements <= 0.01) return;
+    if (this.ttsRateLimitedUntil > Date.now()) return;
+    void this.fetchVoiceBuffer(text, style).catch(() => {});
   }
 
   private async fetchVoiceBuffer(text: string, style?: string): Promise<AudioBuffer | null> {

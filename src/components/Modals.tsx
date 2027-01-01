@@ -22,6 +22,7 @@ import {
   MissionResult,
   RouteDef,
   RouteDirection,
+  TrafficCondition,
   WEATHER_LABELS,
   WeatherType,
   formatClock,
@@ -194,6 +195,51 @@ export function SettingsModal({
           <p className="text-[11px] text-slate-400 leading-snug">
             Menyesuaikan jarak pandang, bayangan dinamis, kepadatan lalu lintas, penumpang, dan hujan.
           </p>
+          <div className="space-y-1.5 pt-1.5">
+            <div className="text-xs font-bold text-slate-300">Kondisi Lalu Lintas Jalan Raya</div>
+            <div className="grid grid-cols-2 min-[380px]:grid-cols-4 gap-1.5">
+              {(
+                [
+                  ['auto', 'Otomatis'],
+                  ['lancar', 'Lancar'],
+                  ['ramai', 'Ramai'],
+                  ['macet', 'Macet'],
+                ] as Array<[TrafficCondition, string]>
+              ).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => onChangeControls({ ...controls, trafficCondition: val })}
+                  className={`min-h-[40px] sm:min-h-[36px] py-1.5 px-2 text-[11px] font-semibold rounded border cursor-pointer ${
+                    (controls.trafficCondition ?? 'auto') === val
+                      ? 'bg-red-600/85 text-white border-red-400'
+                      : 'bg-white/6 text-slate-300 border-white/12 hover:bg-white/14'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-slate-400 leading-snug">
+              Mode Otomatis mengikuti jam sibuk ibu kota, atau atur manual Lancar, Ramai, hingga Macet.
+            </p>
+          </div>
+          <label className="flex items-center justify-between gap-3 min-h-[42px] pt-1 text-xs text-slate-300 cursor-pointer">
+            <div>
+              <div className="font-semibold">Mode Screen Record &amp; Auto FPS</div>
+              <div className="text-[10px] text-slate-400 leading-snug">
+                Menjaga frame rate tetap mulus dan audio sinkron saat merekam layar di HP maupun PC.
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={Boolean(controls.screenRecordMode)}
+              onChange={(e) =>
+                onChangeControls({ ...controls, screenRecordMode: e.target.checked })
+              }
+              className="w-5 h-5 accent-red-600 shrink-0"
+            />
+          </label>
         </div>
 
         {/* Live Weather & Time in-game */}

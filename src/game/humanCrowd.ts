@@ -6,7 +6,17 @@ import { getCarBenchZones, getCarDoorLocalZ, getTrainsetDoorWorldOffsetsZ } from
 
 type Gender = 'male' | 'female';
 type HumanRole = 'worker' | 'student' | 'casual' | 'elder' | 'child' | 'staff' | 'security';
-type StationPose = 'walk' | 'sit' | 'phone' | 'talk' | 'wait_psd' | 'boarder' | 'alighter' | 'street';
+type StationPose =
+  | 'walk'
+  | 'sit'
+  | 'phone'
+  | 'talk'
+  | 'wait_psd'
+  | 'wait_corner'
+  | 'concourse'
+  | 'boarder'
+  | 'alighter'
+  | 'street';
 
 interface StationHuman {
   stationIdx: number;
@@ -646,19 +656,20 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
   const doorCentersZ = getTrainsetDoorWorldOffsetsZ(route.defaultTrain);
   const roles: HumanRole[] = ['worker', 'worker', 'casual', 'casual', 'student', 'elder', 'child', 'staff', 'security'];
 
-  const PER_STATION = 50;
+  const PER_STATION = 64;
   route.stations.forEach((_, idx) => {
-    // 44 platform passengers/staff + 6 ground street pedestrians = 50 per station
-    // Extra slots p=42..49 are rush-hour queued commuters visible as rushFactor rises (Challenge Normal/Hard/Expert!)
+    // 64 realistic male/female humans per station covering EVERY platform corner, waiting hall, concourse & street!
     for (let p = 0; p < PER_STATION; p++) {
       const side: -1 | 1 = p % 2 === 0 ? -1 : 1;
-      const isStreet = p >= 36 && p < 42;
+      const isStreet = p >= 36 && p < 44;
+      const isConcourse = p >= 44 && p < 50;
+      const isCornerWait = p >= 50 && p < 58;
       const role: HumanRole =
-        p === 0 ? 'staff' :
-        p === 1 ? 'security' :
+        p === 0 || p === 50 ? 'staff' :
+        p === 1 || p === 51 ? 'security' :
         roles[(p + idx) % roles.length];
       const gender: Gender =
-        role === 'security' ? (p % 5 === 0 ? 'female' : 'male') :
+        role === 'security' ? (p % 3 === 0 ? 'female' : 'male') :
         (p + idx) % 2 === 0 ? 'female' : 'male';
       const isFemale = gender === 'female';
       const heightScale =
@@ -678,12 +689,23 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
 
       if (isStreet) {
         pose = 'street';
-        baseX = side * 15.6;
-        baseZ = -38 + ((p - 36) * 12.5);
+        baseX = side * (15.1 + (p % 2) * 0.65);
+        baseZ = -48 + ((p - 36) * 13.5);
+      } else if (isConcourse) {
+        pose = 'concourse';
+        const cSlot = p - 44;
+        baseX = side * (5.6 + (cSlot % 3) * 1.45);
+        baseZ = -22 + cSlot * 8.5;
+      } else if (isCornerWait) {
+        pose = 'wait_corner';
+        const cwIdx = p - 50;
+        // Corners & waiting rooms: ticket gates (-51..-45) and kiosk/waiting hall ends (+44..+53)
+        baseZ = cwIdx < 4 ? -52 + cwIdx * 2.2 : 43 + (cwIdx - 4) * 2.6;
+        baseX = side * (5.45 + (cwIdx % 3) * 0.72);
       } else if (p === 2 || p === 3 || p === 4) {
         pose = 'sit';
-        baseX = side * 8.05;
-        baseZ = (p - 3) * 32;
+        baseX = side * 7.92;
+        baseZ = (p - 3) * 32 + (idx % 2 === 0 ? -0.45 : 0.45);
       } else if (p === 5 || p === 6) {
         pose = 'talk';
         baseX = side * 6.95;
@@ -694,10 +716,10 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
         baseX = side * 6.95;
         baseZ = p === 7 ? -15.2 : -14.25;
         talkPartnerYaw = p === 7 ? 0 : Math.PI;
-      } else if ((p >= 9 && p <= 16) || p >= 42) {
+      } else if ((p >= 9 && p <= 16) || p >= 58) {
         // Orderly boarding queues flanking the left/right edges of PSD doors (leaving center clear for alighting!)
         pose = 'boarder';
-        const qIdx = p >= 42 ? p - 34 : p - 9;
+        const qIdx = p >= 58 ? p - 50 : p - 9;
         targetDoorZ = doorCentersZ[(qIdx * 2 + idx) % doorCentersZ.length] ?? 0;
         const flankSide = qIdx % 2 === 0 ? -1 : 1;
         const rankDepth = Math.floor(qIdx / 4);
@@ -746,8 +768,9 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
         heightScale,
         phase: Math.random() * Math.PI * 2,
         walkSpeed:
-          pose === 'sit' || pose === 'talk' || pose === 'wait_psd' ? 0 :
+          pose === 'sit' || pose === 'talk' || pose === 'wait_psd' || pose === 'wait_corner' ? 0 :
           pose === 'street' ? 1.05 + Math.random() * 0.4 :
+          pose === 'concourse' ? 0.65 + Math.random() * 0.35 :
           role === 'elder' ? 0.42 : 0.68 + Math.random() * 0.5,
         hasBag: role === 'student' || role === 'worker' || (isFemale && p % 2 === 0),
         hasHijab,
@@ -766,7 +789,7 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
 
   // Precompute static spline frames for non-strolling agents so zero spline lookups happen per frame
   people.forEach((p) => {
-    if (p.pose === 'sit' || p.pose === 'talk' || p.pose === 'phone' || p.pose === 'wait_psd') {
+    if (p.pose === 'sit' || p.pose === 'talk' || p.pose === 'phone' || p.pose === 'wait_psd' || p.pose === 'wait_corner') {
       const sAgent = track.stationDistances[p.stationIdx] + p.baseZ;
       const uAgent = THREE.MathUtils.clamp(sAgent / track.totalLength, 0.0005, 0.9995);
       const cp = new THREE.Vector3();
@@ -868,6 +891,7 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
         const isStriding =
           p.pose === 'walk' ||
           p.pose === 'street' ||
+          p.pose === 'concourse' ||
           (boardingNow && (p.pose === 'boarder' || p.pose === 'alighter'));
         const walkSwing = isStriding ? Math.sin(p.phase * (boardingNow ? 2.1 : 1.0)) * 0.42 : 0;
         const idleBreath = Math.sin(p.phase * 0.9) * 0.013;
@@ -876,6 +900,8 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
         let arcZ = p.baseZ;
         if (p.pose === 'street') {
           arcZ += Math.sin(p.phase * 0.14) * 32;
+        } else if (p.pose === 'concourse') {
+          arcZ += Math.sin(p.phase * 0.22) * 5.2;
         } else if (p.pose === 'walk') {
           arcZ += Math.sin(p.phase * 0.2) * 3.8;
         } else if (p.pose === 'boarder' && boardingNow) {
@@ -904,7 +930,8 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
         }
 
         const isStreet = p.pose === 'street';
-        const footY = isStreet ? 0.36 : basePos.y + 1.2;
+        const isConcoursePose = p.pose === 'concourse';
+        const footY = isStreet ? 0.36 : isConcoursePose ? basePos.y - 2.68 : basePos.y + 1.2;
         basePos.addScaledVector(curveRight, latX);
 
         let headingYaw = 0;
@@ -914,8 +941,11 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
           headingYaw = Math.atan2(curveRight.x * p.side, curveRight.z * p.side);
         } else if (p.pose === 'sit' || p.pose === 'wait_psd' || p.pose === 'boarder') {
           headingYaw = Math.atan2(curveRight.x * -p.side, curveRight.z * -p.side);
-        } else if (p.pose === 'walk' || p.pose === 'street') {
-          headingYaw = Math.atan2(curveTan.x, curveTan.z) + (Math.cos(p.phase * 0.2) < 0 ? Math.PI : 0);
+        } else if (p.pose === 'wait_corner') {
+          headingYaw = Math.atan2(curveRight.x * -p.side, curveRight.z * -p.side) + Math.sin(p.phase * 0.28) * 0.35;
+        } else if (p.pose === 'walk' || p.pose === 'street' || p.pose === 'concourse') {
+          const dirMult = Math.cos(p.phase * (p.pose === 'concourse' ? 0.22 : 0.2)) < 0 ? Math.PI : 0;
+          headingYaw = Math.atan2(curveTan.x, curveTan.z) + dirMult;
         } else {
           headingYaw = Math.atan2(curveRight.x * -p.side, curveRight.z * -p.side);
         }
@@ -940,10 +970,15 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
           walkSwing,
           breath: idleBreath,
           headPitch: p.pose === 'phone' ? 0.26 : p.pose === 'talk' ? Math.sin(p.phase * 1.4) * 0.08 : 0,
-          headYawOffset: p.pose === 'talk' ? Math.sin(p.phase * 0.6) * 0.14 : 0,
+          headYawOffset:
+            p.pose === 'talk'
+              ? Math.sin(p.phase * 0.6) * 0.14
+              : p.pose === 'wait_corner' || p.pose === 'wait_psd'
+                ? Math.sin(p.phase * 0.45) * 0.28
+                : 0,
           armLRx,
           armRRx,
-          showPhone: p.pose === 'phone',
+          showPhone: p.pose === 'phone' || (p.pose === 'wait_corner' && i % 3 === 0),
         });
       }
     }

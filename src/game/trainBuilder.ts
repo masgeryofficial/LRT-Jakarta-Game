@@ -26,7 +26,9 @@ export interface BuiltTrain {
   headlightsRear: THREE.MeshStandardMaterial;
   headlightSpotLeft: THREE.SpotLight | null;
   headlightSpotRight: THREE.SpotLight | null;
+  tailLight: THREE.PointLight | null;
   cabLight: THREE.PointLight | null;
+  interiorPointLights: THREE.PointLight[];
   interiorLights: THREE.MeshStandardMaterial;
   leverPivot: THREE.Group;
   eBrakeButton: THREE.Mesh;
@@ -606,9 +608,9 @@ export function buildTrain(
 
   const interiorLights = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    emissive: 0xf8fafc,
-    emissiveIntensity: 0.85,
-    roughness: 0.3,
+    emissive: 0xfef9c3,
+    emissiveIntensity: 0.95,
+    roughness: 0.28,
   });
 
   const destTex = createLedBoardTexture(initialDestination, spec.liveryAccent);
@@ -652,9 +654,11 @@ export function buildTrain(
   const wiperLeft = new THREE.Group();
   const wiperRight = new THREE.Group();
 
-  const headlightSpotLeft = isAiCompanion ? null : new THREE.SpotLight(0xfffbeb, 0, 165, Math.PI / 7, 0.55, 1.25);
-  const headlightSpotRight = isAiCompanion ? null : new THREE.SpotLight(0xfffbeb, 0, 165, Math.PI / 7, 0.55, 1.25);
-  const cabLight = isAiCompanion ? null : new THREE.PointLight(0xfef3c7, 0.42, 8);
+  const headlightSpotLeft = isAiCompanion ? null : new THREE.SpotLight(0xfffbeb, 0, 230, Math.PI / 5.5, 0.55, 0.28);
+  const headlightSpotRight = isAiCompanion ? null : new THREE.SpotLight(0xfffbeb, 0, 230, Math.PI / 5.5, 0.55, 0.28);
+  const tailLight = isAiCompanion ? null : new THREE.PointLight(0xff2222, 0, 14, 1.35);
+  const cabLight = isAiCompanion ? null : new THREE.PointLight(0xfef3c7, 0.95, 9.5, 1.0);
+  const interiorPointLights: THREE.PointLight[] = [];
 
   const w = spec.carWidth;
   const l = spec.carLength;
@@ -793,27 +797,74 @@ export function buildTrain(
         isFront,
         isRear,
       );
+      if (!isAiCompanion && (i === 0 || i === Math.floor(spec.carCount / 2))) {
+        const iLight = new THREE.PointLight(0xfef9c3, 1.35, 10.5, 1.05);
+        iLight.position.set(0, bodyBottomY + 2.02, sideOffsetZ);
+        car.add(iLight);
+        interiorPointLights.push(iLight);
+      }
     }
 
-    // Animated sliding doors mathematically locked to station PSD offsets!
+    // Animated hollow-frame sliding doors with recessed clear glass panes & pocket jambs aligned to PSD
     const doorZList = getCarDoorLocalZ(isFront);
+    const doorTopGeo = new THREE.BoxGeometry(0.058, 0.34, 0.58);
+    const doorBotGeo = new THREE.BoxGeometry(0.058, 0.72, 0.58);
+    const doorOuterStileGeo = new THREE.BoxGeometry(0.058, 0.86, 0.11);
+    const doorInnerStileGeo = new THREE.BoxGeometry(0.058, 0.86, 0.08);
+    const doorGasketGeo = new THREE.BoxGeometry(0.064, 1.92, 0.032);
+    const doorGlassGeo = new THREE.BoxGeometry(0.022, 0.86, 0.39);
+    const doorAccentGeo = new THREE.BoxGeometry(0.066, isJabodebek ? 0.54 : 0.18, 0.56);
+    const doorRubberMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85 });
+    const jambGeo = new THREE.BoxGeometry(0.07, 1.98, 0.05);
+    const doorHeadHoodGeo = new THREE.BoxGeometry(0.08, 0.08, 1.36);
+
     doorZList.forEach((dz) => {
       [-1, 1].forEach((side) => {
+        const frameX = side * (w / 2 + 0.028);
+        const jambL = new THREE.Mesh(jambGeo, skirtMat);
+        jambL.position.set(frameX, bodyBottomY + 1.0, dz - 0.64);
+        const jambR = new THREE.Mesh(jambGeo, skirtMat);
+        jambR.position.set(frameX, bodyBottomY + 1.0, dz + 0.64);
+        const headHood = new THREE.Mesh(doorHeadHoodGeo, skirtMat);
+        headHood.position.set(frameX, bodyBottomY + 2.0, dz);
+        car.add(jambL, jambR, headHood);
+
         const dLeft = new THREE.Group();
+        const lTop = new THREE.Mesh(doorTopGeo, doorPanelMat);
+        lTop.position.y = 0.79;
+        const lBot = new THREE.Mesh(doorBotGeo, doorPanelMat);
+        lBot.position.y = -0.60;
+        const lOut = new THREE.Mesh(doorOuterStileGeo, doorPanelMat);
+        lOut.position.set(0, 0.19, -0.235);
+        const lIn = new THREE.Mesh(doorInnerStileGeo, doorPanelMat);
+        lIn.position.set(0, 0.19, 0.25);
+        const lGas = new THREE.Mesh(doorGasketGeo, doorRubberMat);
+        lGas.position.z = 0.278;
+        const lAcc = new THREE.Mesh(doorAccentGeo, accentMat);
+        lAcc.position.y = isJabodebek ? -0.52 : -0.60;
+        const lGlass = new THREE.Mesh(doorGlassGeo, glassMat);
+        lGlass.position.set(0, 0.19, 0.015);
+        lGlass.renderOrder = 5;
+        dLeft.add(lTop, lBot, lOut, lIn, lGas, lAcc, lGlass);
+
         const dRight = new THREE.Group();
-        const leafGeo = new THREE.BoxGeometry(0.055, 1.92, 0.58);
-        const lMesh = new THREE.Mesh(leafGeo, doorPanelMat);
-        const rMesh = new THREE.Mesh(leafGeo, doorPanelMat);
-        const sL = new THREE.Mesh(new THREE.BoxGeometry(0.072, isJabodebek ? 0.62 : 0.16, 0.56), accentMat);
-        sL.position.y = isJabodebek ? -0.44 : -0.58;
-        const sR = new THREE.Mesh(new THREE.BoxGeometry(0.072, isJabodebek ? 0.62 : 0.16, 0.56), accentMat);
-        sR.position.y = isJabodebek ? -0.44 : -0.58;
-        const wL = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.82, 0.38), glassMat);
-        wL.position.y = 0.28;
-        const wR = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.82, 0.38), glassMat);
-        wR.position.y = 0.28;
-        dLeft.add(lMesh, sL, wL);
-        dRight.add(rMesh, sR, wR);
+        const rTop = new THREE.Mesh(doorTopGeo, doorPanelMat);
+        rTop.position.y = 0.79;
+        const rBot = new THREE.Mesh(doorBotGeo, doorPanelMat);
+        rBot.position.y = -0.60;
+        const rOut = new THREE.Mesh(doorOuterStileGeo, doorPanelMat);
+        rOut.position.set(0, 0.19, 0.235);
+        const rIn = new THREE.Mesh(doorInnerStileGeo, doorPanelMat);
+        rIn.position.set(0, 0.19, -0.25);
+        const rGas = new THREE.Mesh(doorGasketGeo, doorRubberMat);
+        rGas.position.z = -0.278;
+        const rAcc = new THREE.Mesh(doorAccentGeo, accentMat);
+        rAcc.position.y = isJabodebek ? -0.52 : -0.60;
+        const rGlass = new THREE.Mesh(doorGlassGeo, glassMat);
+        rGlass.position.set(0, 0.19, -0.015);
+        rGlass.renderOrder = 5;
+        dRight.add(rTop, rBot, rOut, rIn, rGas, rAcc, rGlass);
+
         dLeft.position.set(side * (w / 2 + 0.042), bodyBottomY + 1.0, dz - 0.3);
         dRight.position.set(side * (w / 2 + 0.042), bodyBottomY + 1.0, dz + 0.3);
         car.add(dLeft, dRight);
@@ -1102,9 +1153,9 @@ export function buildTrain(
 
         if (!isAiCompanion && headlightSpotLeft && headlightSpotRight && cabLight) {
           headlightSpotLeft.position.set(-0.78, bodyBottomY + 0.68, 1.72);
-          headlightSpotLeft.target.position.set(-1.5, -1.6, 68);
+          headlightSpotLeft.target.position.set(-1.4, -1.8, 72);
           headlightSpotRight.position.set(0.78, bodyBottomY + 0.68, 1.72);
-          headlightSpotRight.target.position.set(1.5, -1.6, 68);
+          headlightSpotRight.target.position.set(1.4, -1.8, 72);
           noseGroup.add(headlightSpotLeft, headlightSpotLeft.target, headlightSpotRight, headlightSpotRight.target);
 
           const deskGroup = new THREE.Group();
@@ -1187,18 +1238,28 @@ export function buildTrain(
           deskGroup.add(doorOpenBtn, doorCloseBtn, hornBtn);
           interactiveMeshes.push(doorOpenBtn, doorCloseBtn, hornBtn);
 
-          if (!isJabodebek) {
-            const partition = new THREE.Mesh(
-              new THREE.BoxGeometry(w - 0.3, 2.18, 0.1),
-              new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5 }),
-            );
-            partition.position.set(0, bodyBottomY + 1.15, -1.42);
-            noseGroup.add(partition);
-          }
+          const bulkMat = new THREE.MeshStandardMaterial({ color: isJabodebek ? 0xcbd5e1 : 0xe2e8f0, roughness: 0.55 });
+          const sideBulkW = Math.max(0.32, (w - 1.15) * 0.5);
+          [-1, 1].forEach((bSide) => {
+            const bPanel = new THREE.Mesh(new THREE.BoxGeometry(sideBulkW, 2.16, 0.09), bulkMat);
+            bPanel.position.set(bSide * (w * 0.5 - 0.14 - sideBulkW * 0.5), bodyBottomY + 1.14, -1.42);
+            noseGroup.add(bPanel);
+          });
+          const bTop = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.36, 0.09), bulkMat);
+          bTop.position.set(0, bodyBottomY + 2.04, -1.42);
+          const bLow = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.92, 0.09), bulkMat);
+          bLow.position.set(0, bodyBottomY + 0.52, -1.42);
+          const bWin = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.88, 0.025), glassMat);
+          bWin.position.set(0, bodyBottomY + 1.42, -1.42);
+          bWin.renderOrder = 5;
+          noseGroup.add(bTop, bLow, bWin);
 
           cabLight.position.set(0, bodyBottomY + 2.05, 0.32);
           noseGroup.add(cabLight, deskGroup);
         }
+      } else if (isRear && !isAiCompanion && tailLight) {
+        tailLight.position.set(0, bodyBottomY + 0.72, 1.95);
+        noseGroup.add(tailLight);
       }
 
       car.add(noseGroup);
@@ -1321,7 +1382,9 @@ export function buildTrain(
     headlightsRear,
     headlightSpotLeft,
     headlightSpotRight,
+    tailLight,
     cabLight,
+    interiorPointLights,
     interiorLights,
     leverPivot,
     eBrakeButton,
