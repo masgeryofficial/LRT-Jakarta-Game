@@ -14,6 +14,7 @@ export interface AnimatedDoorPair {
   right: THREE.Object3D;
   baseLeftZ: number;
   baseRightZ: number;
+  side: -1 | 1;
 }
 
 export interface BuiltTrain {
@@ -866,7 +867,7 @@ export function buildTrain(
         dLeft.position.set(side * (w / 2 + 0.042), bodyBottomY + 1.0, dz - 0.3);
         dRight.position.set(side * (w / 2 + 0.042), bodyBottomY + 1.0, dz + 0.3);
         car.add(dLeft, dRight);
-        doors.push({ left: dLeft, right: dRight, baseLeftZ: dz - 0.3, baseRightZ: dz + 0.3 });
+        doors.push({ left: dLeft, right: dRight, baseLeftZ: dz - 0.3, baseRightZ: dz + 0.3, side: side as -1 | 1 });
       });
     });
 

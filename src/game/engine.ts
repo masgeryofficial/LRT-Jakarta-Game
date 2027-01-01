@@ -1231,8 +1231,12 @@ export class LrtSimulatorEngine {
       this.doorProgress = Math.max(0, this.doorProgress - dt * 0.78);
       if (this.doorProgress <= 0) this.doorState = 'closed';
     }
+    const playerDoorLocalSide: -1 | 1 =
+      this.trackLine === 'A'
+        ? this.direction === 'forward' ? -1 : 1
+        : this.direction === 'forward' ? 1 : -1;
     this.train.doors.forEach((d) => {
-      const slide = this.doorProgress * 0.56;
+      const slide = d.side === playerDoorLocalSide ? this.doorProgress * 0.56 : 0;
       d.left.position.z = d.baseLeftZ - slide;
       d.right.position.z = d.baseRightZ + slide;
     });
@@ -1971,9 +1975,13 @@ export class LrtSimulatorEngine {
       ws.rotation.x = this.aiWheelRot;
     });
 
-    // Animate AI carriage sliding doors aligned with station dwell
-    const aiSlide = this.aiDoorProgress * 0.56;
+    // Animate AI carriage sliding doors strictly on the platform side only (opposite track-side doors stay tightly closed!)
+    const aiDoorLocalSide: -1 | 1 =
+      aiTrackLine === 'A'
+        ? this.aiDir === 'forward' ? -1 : 1
+        : this.aiDir === 'forward' ? 1 : -1;
     active.train.doors.forEach((d) => {
+      const aiSlide = d.side === aiDoorLocalSide ? this.aiDoorProgress * 0.56 : 0;
       d.left.position.z = d.baseLeftZ - aiSlide;
       d.right.position.z = d.baseRightZ + aiSlide;
     });
@@ -1998,10 +2006,6 @@ export class LrtSimulatorEngine {
     const dist = this.camera.position.distanceTo(aiLead.position);
     this.aiDistanceToPlayer = Math.abs(this.aiS - this.s);
     const cycleRush = [0.76, 0.94, 0.64, 0.88][this.aiCycleCount % 4];
-    const aiDoorLocalSide: -1 | 1 =
-      aiTrackLine === 'A'
-        ? this.aiDir === 'forward' ? -1 : 1
-        : this.aiDir === 'forward' ? 1 : -1;
     const aiPaxMode = dist < 175 ? 'full' : dist < 420 ? 'throttled' : 'hidden';
     const preset = GRAPHICS_PRESETS[this.graphicsQuality];
     active.passengers.update(

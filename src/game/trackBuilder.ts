@@ -676,18 +676,7 @@ export function buildRouteTrack(route: RouteDef, textures: ProceduralTexturePack
       const gBulb = new THREE.Mesh(bulbGeo, greenMat);
       gBulb.position.set(0, 3.52, 0.18);
 
-      // Rear-facing repeater aspect bulbs so bidirectional operations always see signal aspects clearly
-      const rBulbB = new THREE.Mesh(bulbGeo, redMat);
-      rBulbB.position.set(0, 4.18, -0.18);
-      rBulbB.rotation.y = Math.PI;
-      const yBulbB = new THREE.Mesh(bulbGeo, yellowMat);
-      yBulbB.position.set(0, 3.85, -0.18);
-      yBulbB.rotation.y = Math.PI;
-      const gBulbB = new THREE.Mesh(bulbGeo, greenMat);
-      gBulbB.position.set(0, 3.52, -0.18);
-      gBulbB.rotation.y = Math.PI;
-
-      sigGroup.add(mast, housing, rBulb, yBulb, gBulb, rBulbB, yBulbB, gBulbB);
+      sigGroup.add(mast, housing, rBulb, yBulb, gBulb);
       group.add(sigGroup);
       signals.push({ s, side, greenMat, yellowMat, redMat });
     });
