@@ -300,7 +300,9 @@ export function buildJakartaCity(
   textures: ProceduralTexturePack,
 ): BuiltCity {
   const group = new THREE.Group();
-  const rand = seededRand(route.id === 'jabodebek_cibubur' ? 202601 : 202602);
+  const rand = seededRand(
+    route.id === 'jabodebek_cibubur' ? 202601 : route.id === 'jabodebek_bekasi' ? 202603 : 202602,
+  );
   const signTextures: THREE.CanvasTexture[] = [];
 
   // Expansive ground plane adapted dynamically to longer 9km+ routes
@@ -1195,6 +1197,31 @@ export function buildJakartaCity(
         cjSign.position.set(cjX, 16, cjZ);
         cjSign.rotation.y = stYaw;
         group.add(cj, cjSign);
+      }
+    } else if (st.id === 'halim') {
+      // Hub Integrasi Kereta Cepat Whoosh Halim flanking viaduct
+      const hX = st.x + right.x * 66;
+      const hZ = st.z + right.z * 66;
+      if (isClearOfTrack(hX, hZ, 46)) {
+        const hGroup = new THREE.Group();
+        hGroup.position.set(hX, 0, hZ);
+        hGroup.rotation.y = stYaw;
+        const concourse = new THREE.Mesh(
+          new THREE.BoxGeometry(36, 15, 78),
+          new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.36, metalness: 0.25 }),
+        );
+        concourse.position.y = 7.5;
+        const whooshRoof = new THREE.Mesh(
+          new THREE.BoxGeometry(40, 2.2, 84),
+          new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.3, metalness: 0.4 }),
+        );
+        whooshRoof.position.y = 16.0;
+        const hTex = makeSignboardTexture('HUB HALIM', 'INTEGRASI KERETA CEPAT WHOOSH', '#0f172a', '#ef4444');
+        signTextures.push(hTex);
+        const hSign = new THREE.Mesh(new THREE.BoxGeometry(0.5, 3.4, 22), new THREE.MeshBasicMaterial({ map: hTex }));
+        hSign.position.set(-18.4, 11.2, 0);
+        hGroup.add(concourse, whooshRoof, hSign);
+        group.add(hGroup);
       }
     }
   });

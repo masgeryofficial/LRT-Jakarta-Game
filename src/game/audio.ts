@@ -78,6 +78,12 @@ export class LrtAudioEngine {
   private aiRollGain: GainNode | null = null;
   private aiRollFilter: BiquadFilterNode | null = null;
 
+  // Offline Procedural Ambient Railway BGM Bus
+  private bgmBus: GainNode | null = null;
+  private bgmTimer: number | null = null;
+  private bgmOscs: OscillatorNode[] = [];
+  private bgmChordStep = 0;
+
   private noiseBuffer: AudioBuffer | null = null;
   private trainId: TrainId = 'jabodebek_inka';
   private isInsideCabin = true;
@@ -89,8 +95,11 @@ export class LrtAudioEngine {
   private settings: AudioSettings = {
     master: 0.78,
     train: 0.85,
+    brakes: 0.82,
+    doors: 0.88,
     environment: 0.55,
     announcements: 0.9,
+    bgm: 0.35,
     muted: false,
   };
 
@@ -394,6 +403,44 @@ export class LrtAudioEngine {
       this.aiRollGain.connect(this.aiGain);
       aiRollSrc.start();
 
+      // Gentle Offline Procedural Ambient Railway BGM Bus (calming warm Rhodes-like chords)
+      this.bgmBus = this.ctx.createGain();
+      this.bgmBus.gain.value = 0;
+      const bgmLp = this.ctx.createBiquadFilter();
+      bgmLp.type = 'lowpass';
+      bgmLp.frequency.value = 920;
+      this.bgmBus.connect(bgmLp);
+      bgmLp.connect(this.masterGain);
+
+      const chordNotes: [number, number, number][] = [
+        [220.0, 277.18, 329.63],   // A maj
+        [196.0, 246.94, 293.66],   // G maj
+        [174.61, 220.0, 261.63],   // F maj
+        [164.81, 196.0, 246.94],   // E min
+      ];
+      const baseChord = chordNotes[0];
+      baseChord.forEach((freq, idx) => {
+        if (!this.ctx || !this.bgmBus) return;
+        const osc = this.ctx.createOscillator();
+        osc.type = idx === 0 ? 'sine' : 'triangle';
+        osc.frequency.value = freq;
+        const g = this.ctx.createGain();
+        g.gain.value = idx === 0 ? 0.36 : 0.22;
+        osc.connect(g);
+        g.connect(this.bgmBus);
+        osc.start();
+        this.bgmOscs.push(osc);
+      });
+      this.bgmTimer = window.setInterval(() => {
+        if (!this.ctx || this.ctx.state !== 'running' || this.bgmOscs.length < 3) return;
+        this.bgmChordStep = (this.bgmChordStep + 1) % chordNotes.length;
+        const freqs = chordNotes[this.bgmChordStep];
+        const tNow = this.ctx.currentTime;
+        this.bgmOscs.forEach((osc, i) => {
+          osc.frequency.setTargetAtTime(freqs[i] ?? freqs[0], tNow, 0.35);
+        });
+      }, 6500);
+
       this.initialized = true;
       this.applySettings(this.settings);
     } catch {
@@ -487,6 +534,9 @@ export class LrtAudioEngine {
     this.exteriorBus.gain.setTargetAtTime((this.isInsideCabin ? 0.42 : 0.92) * s.train, now, 0.05);
     this.envGain.gain.setTargetAtTime(s.environment * 0.52, now, 0.05);
     this.paBus.gain.setTargetAtTime(s.muted ? 0 : 0.95 * s.announcements, now, 0.05);
+    if (this.bgmBus) {
+      this.bgmBus.gain.setTargetAtTime(s.muted ? 0 : (s.bgm ?? 0.35) * 0.075, now, 0.15);
+    }
   }
 
   public update(
@@ -561,7 +611,7 @@ export class LrtAudioEngine {
       if (speedKmh < 12) this.playAirRelease(0.06);
     }
 
-    // Realistic disc brake squeal approaching stop
+    // Realistic disc brake squeal approaching stop (controlled by independent brakes volume)
     if (this.brakeGain && this.brakeOsc) {
       const braking = (notch <= -2 || emergencyBrake) && speedKmh > 1.2 && speedKmh < 20;
       const jitter = Math.sin(now * 9.5) * 35;
@@ -570,17 +620,21 @@ export class LrtAudioEngine {
         now,
         0.05,
       );
-      this.brakeGain.gain.setTargetAtTime(braking ? 0.042 : 0, now, 0.08);
+      const brakeScale = THREE_CLAMP(this.settings.brakes ?? 0.82, 0, 1.4);
+      this.brakeGain.gain.setTargetAtTime(braking ? 0.045 * brakeScale : 0, now, 0.08);
     }
 
     // Weather & urban ambience
     if (this.rainGain) this.rainGain.gain.setTargetAtTime(rainIntensity * 0.26, now, 0.2);
     if (this.cityGain) this.cityGain.gain.setTargetAtTime(0.05 + trafficScale * 0.12, now, 0.3);
 
-    // Multi-tone Indonesian door closing alert
+    // Multi-tone Indonesian door closing alert (controlled by independent doors volume)
     if (doorMoving && now - this.lastDoorWarn > 0.78) {
       this.lastDoorWarn = now;
-      this.playTonePair(this.trainId === 'jabodebek_inka' ? [880, 698] : [784, 622], 0.11, 0.08);
+      const doorScale = THREE_CLAMP(this.settings.doors ?? 0.88, 0, 1.4);
+      if (doorScale > 0.02) {
+        this.playTonePair(this.trainId === 'jabodebek_inka' ? [880, 698] : [784, 622], 0.11, 0.085 * doorScale);
+      }
     }
   }
 
@@ -780,8 +834,10 @@ export class LrtAudioEngine {
 
   public playDoorSlide(open: boolean): void {
     this.unlock();
-    this.playAirRelease(open ? 0.11 : 0.09);
-    this.playTonePair(open ? [659, 880] : [784, 523], 0.14, 0.095);
+    const doorScale = THREE_CLAMP(this.settings.doors ?? 0.88, 0, 1.4);
+    if (doorScale <= 0.02) return;
+    this.playAirRelease((open ? 0.11 : 0.09) * doorScale);
+    this.playTonePair(open ? [659, 880] : [784, 523], 0.14, 0.095 * doorScale);
   }
 
   private playChime(): Promise<void> {
@@ -1166,6 +1222,18 @@ export class LrtAudioEngine {
         }
         this.paCurrentSource = null;
       }
+      if (this.bgmTimer !== null) {
+        window.clearInterval(this.bgmTimer);
+        this.bgmTimer = null;
+      }
+      this.bgmOscs.forEach((o) => {
+        try {
+          o.stop();
+        } catch {
+          // Ignore
+        }
+      });
+      this.bgmOscs = [];
       this.crowdMurmurOscs.forEach((o) => {
         try {
           o.stop();

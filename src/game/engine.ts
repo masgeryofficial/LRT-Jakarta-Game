@@ -6,12 +6,14 @@ import {
   DrivingMode,
   GRAPHICS_PRESETS,
   GraphicsQuality,
+  LightingMode,
   MissionResult,
   PassengerSeatPreset,
   RouteDirection,
   SessionConfig,
   SignalAspect,
   TelemetrySnapshot,
+  TextureQuality,
   TrafficCondition,
   TrainId,
   WeatherType,
@@ -22,7 +24,12 @@ import { ROUTES, TRAIN_SPECS } from './data/routes';
 import { GAME_MODES } from './data/modes';
 import { MissionStateEngine } from './missionEngine';
 import { LrtAudioEngine } from './audio';
-import { ProceduralTexturePack, createProceduralTexturePack, setTextureAnisotropy } from './textures';
+import {
+  ProceduralTexturePack,
+  createProceduralTexturePack,
+  setTextureAnisotropy,
+  updatePackTextureQuality,
+} from './textures';
 import { ActiveCrossoverTraversal, BuiltTrack, SWITCH_SPEED_LIMIT_KMH, buildRouteTrack } from './trackBuilder';
 import { BuiltTrain, buildTrain } from './trainBuilder';
 import { BuiltStationsBundle, buildAllStations } from './stationBuilder';
@@ -119,6 +126,13 @@ export class LrtSimulatorEngine {
   private autoAnnouncementEnabled = true;
   private trafficCondition: TrafficCondition = 'auto';
   private screenRecordMode = false;
+  private adaptiveFps = true;
+  private textureQuality: TextureQuality = 'high';
+  private shadowsEnabled = true;
+  private reflectionsEnabled = true;
+  private lightingMode: LightingMode = 'seimbang';
+  private batterySaver = false;
+  private externalCamDistance = 22;
   private avgFrameDt = 0.0167;
   private activePixelRatioCap = 1.35;
   private frameCounter = 0;
@@ -398,10 +412,7 @@ export class LrtSimulatorEngine {
     this.stationHumans = buildStationHumans(route, this.track);
     this.scene.add(this.stationHumans.group);
 
-    const destStation =
-      cfg.direction === 'forward'
-        ? route.stations[route.stations.length - 1]
-        : route.stations[0];
+    const destStation = route.stations[this.getTargetDestinationIndex(cfg)];
     this.train = buildTrain(cfg.trainId, this.textures, destStation.shortName, false);
     this.carriagePassengers = buildCarriagePassengers(cfg.trainId, this.train.cars.length);
     this.train.cars.forEach((c, idx) => {
@@ -512,16 +523,25 @@ export class LrtSimulatorEngine {
     this.isTerminusReached = false;
     this.missionEnded = false;
 
+    const targetDestIdx = this.getTargetDestinationIndex(cfg);
     const firstTargetStationIdx =
       cfg.direction === 'forward'
         ? Math.min(route.stations.length - 1, clampedIdx + 1)
         : Math.max(0, clampedIdx - 1);
+    const scheduleStopIndices: number[] = [];
+    if (cfg.direction === 'forward') {
+      for (let idx = clampedIdx + 1; idx <= targetDestIdx; idx++) scheduleStopIndices.push(idx);
+    } else {
+      for (let idx = clampedIdx - 1; idx >= targetDestIdx; idx--) scheduleStopIndices.push(idx);
+    }
     this.missionEngine = new MissionStateEngine(cfg.modeId, {
       difficulty: cfg.challengeDifficulty,
       careerMissionId: cfg.careerMissionId,
       trainingModuleId: cfg.trainingModuleId,
-      totalStopsTarget: route.stations.length - 1,
+      totalStopsTarget: Math.max(1, Math.abs(targetDestIdx - clampedIdx)),
       nextStationIndex: firstTargetStationIdx,
+      scheduleStopIndices,
+      startClockHour: cfg.timeHour,
     });
 
     this.placeTrainCars(0);
@@ -530,12 +550,24 @@ export class LrtSimulatorEngine {
     this.emitTelemetry();
   }
 
+  private getTargetDestinationIndex(cfg: SessionConfig = this.config): number {
+    const route = ROUTES[cfg.routeId];
+    const maxIdx = route.stations.length - 1;
+    const defaultDest = cfg.direction === 'forward' ? maxIdx : 0;
+    if (typeof cfg.endStationIndex !== 'number') return defaultDest;
+    const clampedEnd = THREE.MathUtils.clamp(cfg.endStationIndex, 0, maxIdx);
+    const startIdx = THREE.MathUtils.clamp(cfg.startStationIndex, 0, maxIdx);
+    if (cfg.direction === 'forward' && clampedEnd > startIdx) return clampedEnd;
+    if (cfg.direction === 'reverse' && clampedEnd < startIdx) return clampedEnd;
+    return defaultDest;
+  }
+
   public startGame(cfg: SessionConfig): void {
     this.audio.unlock();
     this.buildWorld(cfg);
     this.activeMode = 'playing';
     const route = ROUTES[cfg.routeId];
-    const dest = cfg.direction === 'forward' ? route.stations[route.stations.length - 1].name : route.stations[0].name;
+    const dest = route.stations[this.getTargetDestinationIndex(cfg)]?.name || route.stations[0].name;
     const startName = route.stations[cfg.startStationIndex]?.name || route.stations[0].name;
     this.showAlert(`Berangkat dari ${startName} menuju ${dest}`, 'info', 4.5);
     if (this.autoAnnouncementEnabled) {
@@ -563,7 +595,7 @@ export class LrtSimulatorEngine {
   public applyGraphicsQuality(quality: GraphicsQuality): void {
     this.graphicsQuality = quality;
     const p = GRAPHICS_PRESETS[quality];
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && p.shadows;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && p.shadows && this.shadowsEnabled;
     this.renderer.shadowMap.type = quality === 'ultra' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
@@ -576,10 +608,39 @@ export class LrtSimulatorEngine {
     this.city?.setGraphicsQuality(quality);
   }
 
+  public applyExtendedGraphicsPrefs(prefs: {
+    adaptiveFps: boolean;
+    textureQuality: TextureQuality;
+    shadowsEnabled: boolean;
+    reflectionsEnabled: boolean;
+    lightingMode: LightingMode;
+    batterySaver: boolean;
+    externalCamDistance: number;
+  }): void {
+    this.adaptiveFps = prefs.adaptiveFps;
+    this.textureQuality = prefs.textureQuality;
+    this.shadowsEnabled = prefs.shadowsEnabled;
+    this.reflectionsEnabled = prefs.reflectionsEnabled;
+    this.lightingMode = prefs.lightingMode;
+    this.batterySaver = prefs.batterySaver;
+    this.externalCamDistance = THREE.MathUtils.clamp(prefs.externalCamDistance, 14, 42);
+
+    const p = GRAPHICS_PRESETS[this.graphicsQuality];
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && p.shadows && this.shadowsEnabled;
+    this.renderer.shadowMap.needsUpdate = true;
+    updatePackTextureQuality(
+      this.textures,
+      this.renderer.capabilities.getMaxAnisotropy(),
+      this.textureQuality,
+    );
+    this.syncRendererResolution(true);
+  }
+
   private syncRendererResolution(force = false): void {
     if (this.isSoftwareGl) return;
     const p = GRAPHICS_PRESETS[this.graphicsQuality];
-    const baseCap = Math.min(window.devicePixelRatio, p.pixelRatioCap);
+    const dprCap = this.batterySaver ? Math.min(1.0, p.pixelRatioCap) : p.pixelRatioCap;
+    const baseCap = Math.min(window.devicePixelRatio, dprCap);
     const minCap = Math.min(
       baseCap,
       this.graphicsQuality === 'low'
@@ -592,9 +653,11 @@ export class LrtSimulatorEngine {
     );
     let targetCap = this.activePixelRatioCap;
     if (force) {
-      targetCap = this.screenRecordMode ? Math.min(1.0, baseCap) : baseCap;
-    } else if (this.screenRecordMode) {
+      targetCap = this.screenRecordMode || this.batterySaver ? Math.min(1.0, baseCap) : baseCap;
+    } else if (this.screenRecordMode || this.batterySaver) {
       targetCap = Math.min(1.0, baseCap);
+    } else if (!this.adaptiveFps) {
+      targetCap = baseCap;
     } else {
       // Smooth hysteresis adaptive scaling keeps FPS rock-steady across Low–Ultra without oscillating sharpness
       if (this.avgFrameDt > 0.028) {
@@ -1082,17 +1145,25 @@ export class LrtSimulatorEngine {
     const alighting = Math.round(this.passengersOnBoard * (0.2 + Math.random() * 0.25));
     this.passengersOnBoard = THREE.MathUtils.clamp(this.passengersOnBoard - alighting + boarding, 24, this.train?.spec.capacityNormal || 600);
 
+    const schedResult = this.missionEngine.recordScheduleStop(stIdx, this.tripElapsedSeconds);
     const route = ROUTES[this.config.routeId];
     const stName = route.stations[stIdx].name;
+    const schedNote =
+      this.config.modeId === 'schedule'
+        ? schedResult.onTime
+          ? ' · Tepat Jadwal!'
+          : ` · ${schedResult.deltaSec > 0 ? `+${schedResult.deltaSec}d` : `${schedResult.deltaSec}d`} jadwal`
+        : '';
     this.showAlert(
-      `Tiba di ${stName} · Deviasi henti ${err.toFixed(1)} m (+${bonus} poin)`,
+      `Tiba di ${stName} · Deviasi henti ${err.toFixed(1)} m (+${bonus} poin)${schedNote}`,
       err < 5 ? 'success' : 'info',
       3.8,
     );
 
-    // Check terminus mission complete
+    // Check target destination or corridor terminus completion
     const targetTerminus = this.direction === 'forward' ? route.stations.length - 1 : 0;
-    if (stIdx === targetTerminus) {
+    const customTarget = this.getTargetDestinationIndex();
+    if (stIdx === customTarget || stIdx === targetTerminus) {
       this.isTerminusReached = true;
       if (!this.missionEnded && GAME_MODES[this.config.modeId].isScored) {
         this.missionEnded = true;
@@ -1105,6 +1176,7 @@ export class LrtSimulatorEngine {
     const route = ROUTES[this.config.routeId];
     const spec = TRAIN_SPECS[this.config.trainId];
     const mode = GAME_MODES[this.config.modeId];
+    const destName = route.stations[this.getTargetDestinationIndex()]?.name || route.shortName;
     const avgErr =
       this.stopErrorsMeters.length > 0
         ? this.stopErrorsMeters.reduce((a, b) => a + b, 0) / this.stopErrorsMeters.length
@@ -1131,6 +1203,7 @@ export class LrtSimulatorEngine {
       comfortRating: Math.round(this.comfortRating),
       distanceKm: Number((this.distanceTraveledM * 0.0032).toFixed(2)),
       durationSeconds: Math.round(this.tripElapsedSeconds),
+      destinationName: destName,
       badgeUnlocked,
     };
 
@@ -1216,8 +1289,12 @@ export class LrtSimulatorEngine {
         this.timeHour,
         this.weather,
         focus,
-        GRAPHICS_PRESETS[this.graphicsQuality].rainParticles,
+        this.batterySaver
+          ? Math.min(GRAPHICS_PRESETS[this.graphicsQuality].rainParticles, 260)
+          : GRAPHICS_PRESETS[this.graphicsQuality].rainParticles,
         this.renderer,
+        this.reflectionsEnabled,
+        this.lightingMode,
       );
       this.city.setNightFactor(nightFactor);
       this.city.setWetness(rainFactor);
@@ -1588,7 +1665,11 @@ export class LrtSimulatorEngine {
     );
     const focus = this.train.cars[0].position;
     const preset = GRAPHICS_PRESETS[this.graphicsQuality];
-    const effectiveRainCap = this.screenRecordMode ? Math.min(preset.rainParticles, 450) : preset.rainParticles;
+    const effectiveRainCap = this.batterySaver
+      ? Math.min(preset.rainParticles, 280)
+      : this.screenRecordMode
+        ? Math.min(preset.rainParticles, 450)
+        : preset.rainParticles;
     const { nightFactor, rainFactor } = this.envRig.update(
       dt,
       this.timeHour,
@@ -1596,6 +1677,8 @@ export class LrtSimulatorEngine {
       focus,
       effectiveRainCap,
       this.renderer,
+      this.reflectionsEnabled,
+      this.lightingMode,
     );
 
     const rushBase = isRushHour(this.timeHour) ? 1.0 : 0.35;
@@ -1617,7 +1700,7 @@ export class LrtSimulatorEngine {
       rush,
       nightFactor,
       rainFactor,
-      preset.trafficDensity,
+      this.batterySaver ? preset.trafficDensity * 0.65 : preset.trafficDensity,
       this.s,
       preset.drawDistance,
       this.trafficCondition,
@@ -1644,7 +1727,9 @@ export class LrtSimulatorEngine {
     this.stepAiTrain(dt, nightFactor, rainFactor, false);
 
     // Balanced soft neutral-white night headlamps (crisp concrete/rail detail, zero blinding glare!)
-    const beamOn = this.lightsOn ? Math.max(nightFactor * 48 + 6, rainFactor * 26) : 0;
+    const lightBoost =
+      this.lightingMode === 'sinematik' ? 1.15 : this.lightingMode === 'hemat' ? 0.8 : 1.0;
+    const beamOn = this.lightsOn ? Math.max(nightFactor * 48 + 6, rainFactor * 26) * lightBoost : 0;
     if (this.train.headlightSpotLeft) this.train.headlightSpotLeft.intensity = beamOn;
     if (this.train.headlightSpotRight) this.train.headlightSpotRight.intensity = beamOn;
     if (this.train.tailLight) this.train.tailLight.intensity = this.lightsOn ? 1.5 + nightFactor * 2.8 : 0;
@@ -1652,11 +1737,11 @@ export class LrtSimulatorEngine {
     this.train.headlightsRear.emissiveIntensity = this.lightsOn ? 1.85 + nightFactor * 0.55 : 0.15;
     if (this.train.cabLight) this.train.cabLight.intensity = this.cabLightOn ? 0.95 + nightFactor * 1.1 : 0.15;
     const showInteriorPoints =
-      this.graphicsQuality !== 'low' ||
+      (!this.batterySaver && this.graphicsQuality !== 'low') ||
       this.cameraMode === 'passenger' ||
       this.cameraMode === 'interior' ||
       this.doorProgress > 0.05;
-    const intPointPower = showInteriorPoints ? 1.1 + nightFactor * 1.9 : 0;
+    const intPointPower = showInteriorPoints ? (1.1 + nightFactor * 1.9) * lightBoost : 0;
     this.train.interiorPointLights.forEach((pLight) => {
       pLight.intensity = intPointPower;
     });
@@ -2321,8 +2406,8 @@ export class LrtSimulatorEngine {
     } else if (this.cameraMode === 'third_person') {
       this._camDesiredPos
         .copy(lead.position)
-        .addScaledVector(this._camForward, -22)
-        .addScaledVector(this._camRight, Math.sin(this.freeOrbitYaw) * 14)
+        .addScaledVector(this._camForward, -this.externalCamDistance)
+        .addScaledVector(this._camRight, Math.sin(this.freeOrbitYaw) * (this.externalCamDistance * 0.64))
         .addScaledVector(this._up, 8.2 + Math.sin(this.freeOrbitPitch) * 6);
       this._camDesiredLook.copy(lead.position).addScaledVector(this._camForward, 8).addScaledVector(this._up, 1.8);
     } else {
@@ -2420,6 +2505,11 @@ export class LrtSimulatorEngine {
       switchProgress = THREE.MathUtils.clamp(this.activeTraversal.crossDir === 1 ? rawT : 1 - rawT, 0, 1);
     }
 
+    const targetDestIdx = this.getTargetDestinationIndex();
+    const destName = route.stations[targetDestIdx]?.name || route.shortName;
+    const totalStopsTarget = Math.max(1, Math.abs(targetDestIdx - THREE.MathUtils.clamp(this.config.startStationIndex, 0, route.stations.length - 1)));
+    const scheduleView = this.missionEngine.getScheduleView(nextInfo.idx, this.tripElapsedSeconds);
+
     const snap: TelemetrySnapshot = {
       speedKmh,
       speedLimitKmh,
@@ -2437,6 +2527,7 @@ export class LrtSimulatorEngine {
       signalAspect: sigAspect || 'green',
       currentStationName: stIdx >= 0 ? route.stations[stIdx].name : '',
       nextStationName: nextInfo.name,
+      destinationStationName: destName,
       nextStationIsExpansion: nextInfo.isExpansion,
       atStationIndex: stIdx,
       stationAlignmentMeters: alignM,
@@ -2461,10 +2552,13 @@ export class LrtSimulatorEngine {
       rushHour: isRushHour(this.timeHour),
       passengersOnBoard: this.passengersOnBoard,
       stopsCompleted: Math.max(0, this.visitedStationIndices.size - 1),
-      totalStopsTarget: route.stations.length - 1,
+      totalStopsTarget,
       score: Math.round(this.score),
       comfortRating: Math.round(this.comfortRating),
-      punctualitySeconds: 0,
+      punctualitySeconds: scheduleView.deltaSec,
+      scheduleTargetClock: scheduleView.targetClock,
+      scheduleDeltaSec: scheduleView.deltaSec,
+      onTimeStopsCount: scheduleView.onTimeStopsCount,
       cameraMode: this.cameraMode,
       cameraOffsetActive:
         Math.abs(this.camYaw) > 0.03 ||

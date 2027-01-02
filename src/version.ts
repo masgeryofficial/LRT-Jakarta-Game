@@ -6,7 +6,7 @@ export interface ChangelogEntry {
   changes: string[];
 }
 
-const FALLBACK_VERSION = '1.1.3';
+const FALLBACK_VERSION = '1.1.4';
 
 /**
  * Single source of truth Semantic Versioning:
@@ -16,23 +16,37 @@ const FALLBACK_VERSION = '1.1.3';
  */
 export const APP_VERSION: string =
   typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : FALLBACK_VERSION;
-export const APP_NAME = 'LRT Jakarta & Jabodebek Simulator 4D';
-export const APP_RELEASE_CHANNEL = 'Stabil';
+export const APP_NAME = 'LRT Jakarta & LRT Jabodebek Simulator';
+export const APP_RELEASE_CHANNEL = 'MAJOR UPDATE';
 export const FACEBOOK_MAS_GERY_NAME = 'Mas Gery';
 export const FACEBOOK_MAS_GERY_URL = 'https://www.facebook.com/masgeryofficial';
 
 export const LATEST_FEATURES_HIGHLIGHT: string[] = [
-  'Karakter manusia pria dan wanita realistis beranimasi berjalan, berdiri, duduk, dan mengantre di seluruh sudut stasiun, peron, ruang tunggu, concourse, serta trotoar.',
-  'Perbaikan pintu & partisi interior seluruh gerbong LRT Jakarta & Jabodebek dengan bingkai berongga dan kaca jendela bening tanpa tumpang-tindih.',
-  'Panel kaca peron & PSD tersambung rapat tanpa celah dari ujung ke ujung peron.',
-  'Visual malam hari seimbang: langit gradasi malam berbintang & halo bulan, lampu sorot depan terang jauh, lampu belakang merah nyata, penerangan interior gerbong & peron, serta gedung/jalan menyala.',
-  'Kamera kabin masinis & penumpang terkunci rapat ke matriks gerbong sehingga stabil tanpa maju-mundur sendiri maupun jitter.',
-  'Pengumuman bahasa Indonesia khusus Stasiun Akhir (menjelang tiba & saat sampai) dengan prefetch agar bebas jeda audio.',
-  'Lalu lintas jalan raya lengkap (TransJakarta, bus kota, mobil, taksi, truk, motor) dengan kondisi Otomatis, Lancar, Ramai, dan Macet mematuhi lampu lalu lintas dua arah.',
-  'Rel layang lebih rapat tanpa celah, sistem sinyal blok LRT akurat (merah/kuning/hijau + wesel), serta sakelar Mode Screen Record & Auto FPS untuk rekaman layar mulus.',
+  'Desain ulang total UI/UX tema Modern Premium Navy-Electric Blue dengan Bottom Navigation Bar seluler dan Header Desktop.',
+  'Pembukaan penuh seluruh misi Karier v1.1.3 (6 misi aktif sejak awal termasuk Lin Bekasi & Shift Malam) beserta lencana dan statistik lengkap.',
+  'Mode baru: Mode Jadwal Perjalanan dengan target waktu tiba/berangkat per stasiun dan skor ketepatan waktu.',
+  'Penambahan koridor ketiga LRT Jabodebek Lin Bekasi (Jatimulya – Dukuh Atas BNI, 14 stasiun) serta pemilihan Stasiun Keberangkatan & Tujuan pada halaman Rute.',
+  'Pengaturan Grafik lengkap: Low–Ultra, Adaptive Graphics, Kualitas Tekstur, Bayangan, Refleksi, Mode Pencahayaan, dan Mode Screen Record.',
+  'Kontrol Audio 6 saluran independen: Volume Utama, Suara Mesin, Suara Rem, Suara Pintu, Pengumuman Stasiun, dan Musik Latar offline.',
+  'Kontrol penuh kamera kabin & eksternal (jarak kamera eksterior), Bahasa ID/EN, Optimasi Baterai, pengelola Cache & Aset Offline PWA, serta Pusat Pembaruan v1.1.4.',
 ];
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '1.1.4',
+    date: '2027-01-02',
+    type: 'MAJOR',
+    title: 'Major Update: Redesign Total UI/UX, Buka Semua Fitur Terkunci, Lin Bekasi & Mode Jadwal Perjalanan',
+    changes: [
+      'Merombak total antarmuka Beranda, Rute, Mode, Karier, dan Pengaturan dengan estetika Navy-Electric Blue modern serta bilah navigasi bawah khusus mobile.',
+      'Menampilkan kartu pilihan armada LRT Jabodebek (PT INKA) dan LRT Jakarta (Hyundai Rotem) dengan visual otentik serta akses langsung ke Rute, Mode, Karier, Pengaturan, dan Pusat Pembaruan v1.1.4.',
+      'Membuka seluruh misi Karier yang sebelumnya terkunci beserta 2 misi baru (Ekspres Lin Bekasi & Shift Malam Sudirman) sehingga seluruh 6 misi dapat langsung dimainkan.',
+      'Menghadirkan Mode Jadwal Perjalanan dengan target jam kedatangan antarstasiun, pemantauan ketepatan waktu di HUD, serta rekap persentase on-time di Dashboard Karier.',
+      'Menambahkan koridor LRT Jabodebek Lin Bekasi (14 stasiun: Jatimulya – Halim – Cawang – Dukuh Atas BNI) lengkap dengan pemilih Stasiun Keberangkatan & Tujuan dan visualisasi peta jalur interaktif.',
+      'Melengkapi tab Grafik (Adaptive FPS, Kualitas Tekstur, Bayangan, Refleksi, Pencahayaan, Screen Record), Audio (Utama, Mesin, Rem, Pintu, Pengumuman, Musik Latar), Kontrol (jarak kamera eksternal & kemudi awal), dan Sistem (Status & Unduh Cache Offline, Bahasa ID/EN, Optimasi Baterai, Reset Data).',
+      'Mempertahankan dan menyempurnakan seluruh fitur v1.1.3: pencahayaan malam yang nyaman, sinyal blok, kamera kabin terkunci, pintu & interior seluruh gerbong, kaca stasiun rapat tanpa celah, rel layang, lalu lintas dua arah, dan NPC manusia pria/wanita.',
+    ],
+  },
   {
     version: '1.1.3',
     date: '2027-01-01',

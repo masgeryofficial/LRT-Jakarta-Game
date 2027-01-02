@@ -12,7 +12,9 @@ import {
 } from './game/types';
 import { ROUTES } from './game/data/routes';
 import {
+  ALL_CAREER_MISSION_IDS,
   CAREER_MISSIONS,
+  DEFAULT_SAVE,
   computeCareerRank,
   computeDriverLevel,
   loadProgress,
@@ -21,6 +23,7 @@ import {
 import { MainMenu } from './components/MainMenu';
 import { GameHud } from './components/GameHud';
 import { AppInfoModal } from './components/AppInfoModal';
+import { WhatsNewModal } from './components/WhatsNewModal';
 import {
   MissionResultModal,
   PauseModal,
@@ -33,15 +36,18 @@ import { useOnlineStatus, usePwaInstall } from './pwa/usePwaInstall';
 
 type ScreenState = 'menu' | 'playing' | 'paused';
 
+const INITIAL_SAVE_SNAPSHOT = loadProgress();
+
 const INITIAL_CONFIG: SessionConfig = {
   trainId: 'jabodebek_inka',
   routeId: 'jabodebek_cibubur',
   startStationIndex: 0,
+  endStationIndex: ROUTES.jabodebek_cibubur.stations.length - 1,
   direction: 'forward',
   modeId: 'driver',
   weather: 'cerah',
   timeHour: 8.2,
-  drivingMode: 'manual',
+  drivingMode: INITIAL_SAVE_SNAPSHOT.controls.defaultDrivingMode ?? 'manual',
   trackLine: 'A',
 };
 
@@ -51,12 +57,13 @@ export default function App() {
 
   const configRef = useRef<SessionConfig>(INITIAL_CONFIG);
 
-  const [progress, setProgress] = useState<SaveProgress>(() => loadProgress());
+  const [progress, setProgress] = useState<SaveProgress>(INITIAL_SAVE_SNAPSHOT);
   const [config, setConfig] = useState<SessionConfig>(INITIAL_CONFIG);
   const [screen, setScreen] = useState<ScreenState>('menu');
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [result, setResult] = useState<MissionResult | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -100,7 +107,8 @@ export default function App() {
         setProgress((prev) => {
           const completedTrips = prev.completedTrips + 1;
           const totalKm = prev.totalKm + res.distanceKm;
-          const xpEarned = res.xpEarned ?? (res.modeId === 'career' ? 120 : 60);
+          const xpEarned =
+            res.xpEarned ?? (res.modeId === 'career' ? 140 : res.modeId === 'schedule' ? 110 : 65);
           const nextXp = prev.xp + xpEarned;
           const driverLevel = computeDriverLevel(nextXp);
           const key = `${res.routeName}_${res.modeName}`;
@@ -133,12 +141,23 @@ export default function App() {
               ? Math.max(prev.completedTutorialStages, 6)
               : prev.completedTutorialStages;
 
-          const levelUnlockedIds = CAREER_MISSIONS.filter(
-            (m) => m.requiredLevel <= driverLevel,
-          ).map((m) => m.id);
           const unlockedCareerMissions = Array.from(
-            new Set([...prev.unlockedCareerMissions, ...levelUnlockedIds]),
+            new Set([...prev.unlockedCareerMissions, ...ALL_CAREER_MISSION_IDS]),
           );
+
+          const isRunOnTime =
+            typeof res.punctualityPercent === 'number'
+              ? res.punctualityPercent >= 75
+              : res.overspeedEvents <= 1;
+          const onTimeTrips = prev.onTimeTrips + (isRunOnTime ? 1 : 0);
+          const totalStopsServed = prev.totalStopsServed + res.stopsCompleted;
+          const bestComfortAvg = Math.round(
+            (prev.bestComfortAvg * prev.completedTrips + res.comfortRating) / completedTrips,
+          );
+          const scheduleBestScore =
+            res.modeId === 'schedule'
+              ? Math.max(prev.scheduleBestScore || 0, res.score)
+              : prev.scheduleBestScore || 0;
 
           const updated: SaveProgress = {
             ...prev,
@@ -146,6 +165,10 @@ export default function App() {
             totalKm,
             xp: nextXp,
             driverLevel,
+            onTimeTrips,
+            totalStopsServed,
+            bestComfortAvg,
+            scheduleBestScore,
             careerRank: computeCareerRank(completedTrips, totalKm, driverLevel),
             bestScoreByKey: {
               ...prev.bestScoreByKey,
@@ -165,9 +188,10 @@ export default function App() {
                 score: res.score,
                 grade: res.grade,
                 stops: res.stopsCompleted,
+                punctualityPercent: res.punctualityPercent,
               },
               ...prev.recentTrips,
-            ].slice(0, 12),
+            ].slice(0, 14),
           };
           saveProgress(updated);
           return updated;
@@ -185,6 +209,15 @@ export default function App() {
       initialSave.controls.trafficCondition ?? 'auto',
       initialSave.controls.screenRecordMode ?? false,
     );
+    engine.applyExtendedGraphicsPrefs({
+      adaptiveFps: initialSave.controls.adaptiveFps ?? true,
+      textureQuality: initialSave.controls.textureQuality ?? 'high',
+      shadowsEnabled: initialSave.controls.shadowsEnabled ?? true,
+      reflectionsEnabled: initialSave.controls.reflectionsEnabled ?? true,
+      lightingMode: initialSave.controls.lightingMode ?? 'seimbang',
+      batterySaver: initialSave.controls.batterySaver ?? false,
+      externalCamDistance: initialSave.controls.externalCamDistance ?? 22,
+    });
 
     engineRef.current = engine;
     return () => {
@@ -196,6 +229,10 @@ export default function App() {
   // Global hotkeys (H to collapse HUD, Escape to pause or close modals)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && whatsNewOpen) {
+        setWhatsNewOpen(false);
+        return;
+      }
       if (e.key === 'Escape' && infoOpen) {
         setInfoOpen(false);
         return;
@@ -219,13 +256,18 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [screen, settingsOpen, infoOpen, mapOpen, result]);
+  }, [screen, settingsOpen, infoOpen, whatsNewOpen, mapOpen, result]);
 
   const handleConfigChange = (next: SessionConfig) => {
     setConfig(next);
-    // Live preview world updates when switching train/route/weather/time on menu
+    // Live preview world updates when switching train/route/departure/direction/weather/time on menu
     if (screen === 'menu' && engineRef.current) {
-      if (next.routeId !== config.routeId || next.trainId !== config.trainId) {
+      if (
+        next.routeId !== config.routeId ||
+        next.trainId !== config.trainId ||
+        next.startStationIndex !== config.startStationIndex ||
+        next.direction !== config.direction
+      ) {
         engineRef.current.buildWorld(next);
       } else {
         if (next.weather !== config.weather) engineRef.current.setWeather(next.weather);
@@ -239,6 +281,7 @@ export default function App() {
     setDockCollapsed(false);
     setMapOpen(false);
     setSettingsOpen(false);
+    setWhatsNewOpen(false);
     engineRef.current?.startGame(config);
     setScreen('playing');
   };
@@ -258,6 +301,15 @@ export default function App() {
 
   const handleGraphicsChange = (q: GraphicsQuality) => {
     engineRef.current?.applyGraphicsQuality(q);
+    engineRef.current?.applyExtendedGraphicsPrefs({
+      adaptiveFps: progress.controls.adaptiveFps ?? true,
+      textureQuality: progress.controls.textureQuality ?? 'high',
+      shadowsEnabled: progress.controls.shadowsEnabled ?? true,
+      reflectionsEnabled: progress.controls.reflectionsEnabled ?? true,
+      lightingMode: progress.controls.lightingMode ?? 'seimbang',
+      batterySaver: progress.controls.batterySaver ?? false,
+      externalCamDistance: progress.controls.externalCamDistance ?? 22,
+    });
     setProgress((prev) => {
       const next = { ...prev, graphicsQuality: q };
       saveProgress(next);
@@ -283,6 +335,15 @@ export default function App() {
       c.trafficCondition ?? 'auto',
       c.screenRecordMode ?? false,
     );
+    engineRef.current?.applyExtendedGraphicsPrefs({
+      adaptiveFps: c.adaptiveFps ?? true,
+      textureQuality: c.textureQuality ?? 'high',
+      shadowsEnabled: c.shadowsEnabled ?? true,
+      reflectionsEnabled: c.reflectionsEnabled ?? true,
+      lightingMode: c.lightingMode ?? 'seimbang',
+      batterySaver: c.batterySaver ?? false,
+      externalCamDistance: c.externalCamDistance ?? 22,
+    });
     setProgress((prev) => {
       const next = { ...prev, controls: c };
       saveProgress(next);
@@ -290,12 +351,70 @@ export default function App() {
     });
   };
 
+  const handleResetSettings = () => {
+    const defaultG = DEFAULT_SAVE.graphicsQuality;
+    const defaultA = structuredClone(DEFAULT_SAVE.audio);
+    const defaultC = structuredClone(DEFAULT_SAVE.controls);
+
+    engineRef.current?.applyGraphicsQuality(defaultG);
+    engineRef.current?.applyAudioSettings(defaultA);
+    engineRef.current?.setControlPrefs(
+      defaultC.invertCameraDrag,
+      defaultC.sensitivity,
+      defaultC.autoAnnouncement,
+      defaultC.cameraDragEnabled,
+      defaultC.trafficCondition,
+      defaultC.screenRecordMode,
+    );
+    engineRef.current?.applyExtendedGraphicsPrefs({
+      adaptiveFps: defaultC.adaptiveFps,
+      textureQuality: defaultC.textureQuality,
+      shadowsEnabled: defaultC.shadowsEnabled,
+      reflectionsEnabled: defaultC.reflectionsEnabled,
+      lightingMode: defaultC.lightingMode,
+      batterySaver: defaultC.batterySaver,
+      externalCamDistance: defaultC.externalCamDistance,
+    });
+
+    setProgress((prev) => {
+      const next: SaveProgress = {
+        ...prev,
+        graphicsQuality: defaultG,
+        audio: defaultA,
+        controls: defaultC,
+      };
+      saveProgress(next);
+      return next;
+    });
+  };
+
+  const handleResetCareer = () => {
+    setProgress((prev) => {
+      const next: SaveProgress = {
+        ...structuredClone(DEFAULT_SAVE),
+        graphicsQuality: prev.graphicsQuality,
+        audio: prev.audio,
+        controls: prev.controls,
+        unlockedCareerMissions: CAREER_MISSIONS.map((m) => m.id),
+      };
+      saveProgress(next);
+      return next;
+    });
+  };
+
   const handleReverseDirection = () => {
     if (screen === 'menu') {
-      setConfig((prev) => ({
-        ...prev,
-        direction: prev.direction === 'forward' ? 'reverse' : 'forward',
-      }));
+      const targetRoute = ROUTES[config.routeId];
+      const maxIdx = targetRoute.stations.length - 1;
+      const nextDir = config.direction === 'forward' ? 'reverse' : 'forward';
+      const nextCfg: SessionConfig = {
+        ...config,
+        direction: nextDir,
+        startStationIndex: nextDir === 'forward' ? 0 : maxIdx,
+        endStationIndex: nextDir === 'forward' ? maxIdx : 0,
+      };
+      setConfig(nextCfg);
+      engineRef.current?.buildWorld(nextCfg);
       return;
     }
     engineRef.current?.reverseDirection();
@@ -320,20 +439,20 @@ export default function App() {
     (progress.controls.touchControls === 'auto' && isTouchDevice);
 
   return (
-    <div className="relative w-full max-w-[100vw] h-[100dvh] overflow-hidden bg-[#090d14]">
+    <div className="relative w-full max-w-[100vw] h-[100dvh] overflow-hidden bg-[#060d1c]">
       {/* Dedicated Isolated WebGL Canvas Container */}
       <div ref={mountRef} className="fixed inset-0 w-full h-full z-0" />
 
       {contextLost && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090d14]/95 p-4 sm:p-6 pt-safe pb-safe text-center">
-          <div className="w-full max-w-md space-y-3 bg-[#0d1320] border border-white/12 rounded-lg p-5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#060d1c]/95 p-4 sm:p-6 pt-safe pb-safe text-center">
+          <div className="w-full max-w-md space-y-3 bg-[#0b1730] border border-[#38bdf8]/25 rounded-2xl p-5">
             <h2 className="text-lg sm:text-xl font-bold text-white">Koneksi Grafis WebGL Terputus</h2>
             <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
               Muat ulang halaman atau turunkan kualitas grafis ke Low agar perangkat dapat menjalankan simulasi dengan lancar.
             </p>
             <button
               onClick={() => window.location.reload()}
-              className="w-full sm:w-auto px-5 py-3 min-h-[44px] text-sm font-bold text-white bg-red-600 hover:bg-red-500 rounded-md cursor-pointer"
+              className="w-full sm:w-auto px-5 py-3 min-h-[44px] text-sm font-bold text-white bg-[#2563eb] hover:bg-[#1d4ed8] rounded-xl cursor-pointer"
             >
               Muat Ulang Simulator
             </button>
@@ -346,7 +465,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-[max(0.65rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-40 pointer-events-none flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-950/85 border border-amber-400/50 text-amber-200 text-[11px] font-semibold shadow-lg backdrop-blur-sm"
+          className="fixed top-[max(0.65rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-40 pointer-events-none flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#060d1c]/90 border border-amber-400/50 text-amber-200 text-[11px] font-semibold shadow-lg backdrop-blur-sm"
         >
           <WifiOff className="w-3.5 h-3.5 shrink-0" />
           <span>Mode Offline</span>
@@ -362,6 +481,7 @@ export default function App() {
           onStart={handleStartGame}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenInfo={() => setInfoOpen(true)}
+          onOpenWhatsNew={() => setWhatsNewOpen(true)}
         />
       )}
 
@@ -396,7 +516,7 @@ export default function App() {
       )}
 
       {/* Modals */}
-      {screen === 'paused' && !settingsOpen && !infoOpen && !mapOpen && !result && (
+      {screen === 'paused' && !settingsOpen && !infoOpen && !whatsNewOpen && !mapOpen && !result && (
         <PauseModal
           onResume={() => handlePauseToggle(false)}
           onRestart={handleStartGame}
@@ -426,6 +546,12 @@ export default function App() {
           onChangeTime={handleTimeChange}
           onReverseDirection={handleReverseDirection}
           onResetCamera={handleResetCamera}
+          onResetSettings={handleResetSettings}
+          onResetCareer={handleResetCareer}
+          onOpenWhatsNew={() => {
+            setSettingsOpen(false);
+            setWhatsNewOpen(true);
+          }}
           onOpenInfo={() => {
             setSettingsOpen(false);
             setInfoOpen(true);
@@ -438,7 +564,18 @@ export default function App() {
         <AppInfoModal
           isFullscreen={isFullscreen}
           onToggleFullscreen={toggleFullscreen}
+          onOpenWhatsNew={() => {
+            setInfoOpen(false);
+            setWhatsNewOpen(true);
+          }}
           onClose={() => setInfoOpen(false)}
+        />
+      )}
+
+      {whatsNewOpen && (
+        <WhatsNewModal
+          onClose={() => setWhatsNewOpen(false)}
+          onStartNow={screen === 'menu' ? handleStartGame : undefined}
         />
       )}
 

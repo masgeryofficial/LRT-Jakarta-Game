@@ -1,9 +1,45 @@
 import * as THREE from 'three';
+import { TextureQuality } from './types';
 
 let cachedAnisotropy = 4;
 
 export function setTextureAnisotropy(maxAniso: number): void {
   cachedAnisotropy = Math.min(8, Math.max(1, maxAniso));
+}
+
+export function updatePackTextureQuality(
+  pack: ProceduralTexturePack,
+  maxAniso: number,
+  quality: TextureQuality,
+): void {
+  const target = quality === 'low' ? 1 : quality === 'medium' ? Math.min(4, maxAniso) : Math.min(8, maxAniso);
+  cachedAnisotropy = target;
+  const list: THREE.CanvasTexture[] = [
+    pack.concreteMap,
+    pack.concreteBump,
+    pack.asphaltMap,
+    pack.asphaltRoughness,
+    pack.asphaltBump,
+    pack.platformMap,
+    pack.buildingGlassDay,
+    pack.buildingGlassNight,
+    pack.buildingApartmentDay,
+    pack.buildingApartmentNight,
+    pack.buildingCommercial,
+    pack.buildingCommercialNight,
+    pack.buildingResidential,
+    pack.groundCityMap,
+    pack.waterMap,
+    pack.jabodebekLivery,
+    pack.jakartaLivery,
+    pack.krlLivery,
+    pack.noiseBarrierMap,
+  ];
+  list.forEach((tex) => {
+    tex.anisotropy = target;
+    tex.minFilter = quality === 'low' ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter;
+    tex.needsUpdate = true;
+  });
 }
 
 function finalizeColorTex(canvas: HTMLCanvasElement, repeatX = 1, repeatY = 1): THREE.CanvasTexture {

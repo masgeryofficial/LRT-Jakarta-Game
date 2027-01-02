@@ -32,16 +32,16 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'LRT Jakarta & Jabodebek Simulator 4D',
-          short_name: 'LRT Jakarta',
+          name: 'LRT Jakarta & LRT Jabodebek Simulator',
+          short_name: 'LRT Simulator',
           description:
-            'Simulasi kereta LRT Indonesia 4D dengan Mode Penumpang, Mode Tantangan, Karier 6 Tahap, Pelatihan, dan dua koridor Jakarta.',
+            'Major Update v1.1.4: Simulasi LRT Jakarta & Jabodebek dengan 3 koridor, Mode Jadwal Perjalanan, Karier lengkap, dan dukungan offline penuh.',
           start_url: '/',
           scope: '/',
           display: 'standalone',
           orientation: 'any',
-          theme_color: '#0d1526',
-          background_color: '#090d14',
+          theme_color: '#060d1c',
+          background_color: '#060d1c',
           categories: ['games', 'simulation'],
           icons: [
             {
@@ -65,7 +65,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,jpg,webp,svg,woff2}'],
           globIgnores: ['**/assets/aistudio/**'],
           cleanupOutdatedCaches: true,
           clientsClaim: true,

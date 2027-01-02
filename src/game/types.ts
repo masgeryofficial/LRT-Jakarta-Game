@@ -1,12 +1,18 @@
 export type TrainId = 'jabodebek_inka' | 'jakarta_hyundai';
 
-export type RouteId = 'jabodebek_cibubur' | 'jakarta_kg_manggarai';
+export type RouteId = 'jabodebek_cibubur' | 'jabodebek_bekasi' | 'jakarta_kg_manggarai';
 
 export type RouteDirection = 'forward' | 'reverse';
 
 export type WeatherType = 'cerah' | 'berawan' | 'mendung' | 'hujan' | 'kabut';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
+
+export type TextureQuality = 'low' | 'medium' | 'high';
+
+export type LightingMode = 'hemat' | 'seimbang' | 'sinematik';
+
+export type LanguageCode = 'id' | 'en';
 
 export type TrafficCondition = 'auto' | 'lancar' | 'ramai' | 'macet';
 
@@ -46,13 +52,14 @@ export type TrainingModuleId =
 export type GameModeId =
   | 'career'
   | 'free_drive'
+  | 'schedule'
+  | 'challenge'
   | 'passenger'
   | 'driver'
   | 'auto_goa3'
   | 'training'
   | 'night_drive'
-  | 'rainy_drive'
-  | 'challenge';
+  | 'rainy_drive';
 
 export type StationArchetype =
   | 'cbd_glass'
@@ -95,6 +102,8 @@ export interface StationDef {
   archetype: StationArchetype;
   landmark: LandmarkType;
   districtDensity: number; // 0.3 suburban .. 1.0 CBD
+  structureType?: 'layang' | 'transit_bawah_tanah';
+  interchangeNote?: string;
   isExpansion?: boolean;
   note?: string;
 }
@@ -106,6 +115,7 @@ export interface RouteDef {
   operator: string;
   defaultTrain: TrainId;
   accentHex: string;
+  structureSummary: string;
   description: string;
   disclaimer?: string;
   stations: StationDef[];
@@ -163,8 +173,11 @@ export interface GraphicsSettings {
 export interface AudioSettings {
   master: number;
   train: number;
+  brakes: number;
+  doors: number;
   environment: number;
   announcements: number;
+  bgm: number;
   muted: boolean;
 }
 
@@ -176,6 +189,15 @@ export interface ControlSettings {
   autoAnnouncement: boolean;
   trafficCondition: TrafficCondition;
   screenRecordMode: boolean;
+  adaptiveFps: boolean;
+  textureQuality: TextureQuality;
+  shadowsEnabled: boolean;
+  reflectionsEnabled: boolean;
+  lightingMode: LightingMode;
+  batterySaver: boolean;
+  language: LanguageCode;
+  externalCamDistance: number;
+  defaultDrivingMode: DrivingMode;
 }
 
 export interface SaveProgress {
@@ -188,6 +210,10 @@ export interface SaveProgress {
   unlockedCareerMissions: string[];
   completedTutorialStages: number;
   trainingBestByModule: Record<string, number>;
+  onTimeTrips: number;
+  totalStopsServed: number;
+  bestComfortAvg: number;
+  scheduleBestScore: number;
   careerRank: string;
   unlockedBadges: string[];
   recentTrips: Array<{
@@ -198,6 +224,7 @@ export interface SaveProgress {
     score: number;
     grade: string;
     stops: number;
+    punctualityPercent?: number;
   }>;
   graphicsQuality: GraphicsQuality;
   audio: AudioSettings;
@@ -208,6 +235,7 @@ export interface SessionConfig {
   trainId: TrainId;
   routeId: RouteId;
   startStationIndex: number;
+  endStationIndex?: number;
   direction: RouteDirection;
   modeId: GameModeId;
   weather: WeatherType;
@@ -270,6 +298,7 @@ export interface TelemetrySnapshot {
   signalAspect: SignalAspect;
   currentStationName: string;
   nextStationName: string;
+  destinationStationName: string;
   nextStationIsExpansion: boolean;
   atStationIndex: number; // -1 if not in station zone
   stationAlignmentMeters: number; // signed offset from perfect stop marker
@@ -295,6 +324,9 @@ export interface TelemetrySnapshot {
   score: number;
   comfortRating: number;
   punctualitySeconds: number; // + late, - early
+  scheduleTargetClock: string | null;
+  scheduleDeltaSec: number;
+  onTimeStopsCount: number;
   cameraMode: CameraMode;
   cameraOffsetActive: boolean;
   passengerCarIndex: number;
@@ -338,6 +370,9 @@ export interface MissionResult {
   comfortRating: number;
   distanceKm: number;
   durationSeconds: number;
+  punctualityPercent?: number;
+  onTimeStops?: number;
+  destinationName?: string;
   badgeUnlocked?: string;
   xpEarned?: number;
   difficulty?: ChallengeDifficulty;

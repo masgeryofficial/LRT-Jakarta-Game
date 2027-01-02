@@ -133,7 +133,7 @@ export const CAREER_MISSIONS: CareerMissionDef[] = [
     id: 'ekspres_sibuk_kota',
     title: 'Operasional Jam Sibuk Perkotaan',
     subtitle: 'Jaga kenyamanan di atas 88% selama 6 stasiun beruntun tanpa pelanggaran kecepatan.',
-    requiredLevel: 2,
+    requiredLevel: 1,
     targetStops: 6,
     maxSpeedBonusCapKmh: 80,
     timeLimitSeconds: 560,
@@ -141,16 +141,58 @@ export const CAREER_MISSIONS: CareerMissionDef[] = [
     badgeReward: 'Pengendali Jam Sibuk',
   },
   {
+    id: 'ekspres_lin_bekasi',
+    title: 'Ekspres Komuter Lin Bekasi',
+    subtitle: 'Pimpin dinas dari Jatimulya melewati Hub Halim menuju Cawang dengan pengereman mulus.',
+    requiredLevel: 1,
+    targetStops: 6,
+    maxSpeedBonusCapKmh: 80,
+    timeLimitSeconds: 640,
+    xpReward: 420,
+    badgeReward: 'Kapt. Koridor Bekasi',
+  },
+  {
+    id: 'shift_malam_sudirman',
+    title: 'Shift Malam Koridor CBD',
+    subtitle: 'Operasikan perjalanan malam melintasi Rasuna Said hingga Dukuh Atas dengan presisi marka.',
+    requiredLevel: 1,
+    targetStops: 5,
+    maxSpeedBonusCapKmh: 78,
+    timeLimitSeconds: 540,
+    xpReward: 440,
+    badgeReward: 'Penjaga Malam Ibu Kota',
+  },
+  {
     id: 'master_koridor_utama',
     title: 'Dinas Master Ujung ke Ujung',
     subtitle: 'Tuntaskan seluruh lintas hingga stasiun akhir dengan efisiensi rem dan wesel sempurna.',
-    requiredLevel: 3,
+    requiredLevel: 1,
     targetStops: 10,
     maxSpeedBonusCapKmh: 80,
     timeLimitSeconds: 920,
     xpReward: 550,
     badgeReward: 'Instruktur Master LRT',
   },
+];
+
+export interface AchievementDef {
+  id: string;
+  title: string;
+  desc: string;
+  category: 'Karier' | 'Presisi' | 'Cuaca & Waktu' | 'Jadwal';
+}
+
+export const ACHIEVEMENTS: AchievementDef[] = [
+  { id: 'Lulusan Akademi Masinis', title: 'Lulusan Akademi Masinis', desc: 'Menyelesaikan Tutorial 6 Tahap Interaktif.', category: 'Karier' },
+  { id: 'Masinis Andal Pagi', title: 'Masinis Andal Pagi', desc: 'Menuntaskan Dinas Komuter Pagi minimal 4 stasiun.', category: 'Karier' },
+  { id: 'Pengendali Jam Sibuk', title: 'Pengendali Jam Sibuk', desc: 'Menjaga kenyamanan di atas 88% saat jam sibuk.', category: 'Karier' },
+  { id: 'Kapt. Koridor Bekasi', title: 'Kapt. Koridor Bekasi', desc: 'Menyelesaikan misi lintas Timur Jatimulya – Halim.', category: 'Karier' },
+  { id: 'Penjaga Malam Ibu Kota', title: 'Penjaga Malam Ibu Kota', desc: 'Berhasil menyelesaikan Shift Malam Koridor CBD.', category: 'Cuaca & Waktu' },
+  { id: 'Instruktur Master LRT', title: 'Instruktur Master LRT', desc: 'Menuntaskan misi Dinas Master Ujung ke Ujung.', category: 'Karier' },
+  { id: 'Disiplin Kecepatan', title: 'Disiplin Kecepatan', desc: 'Menyelesaikan perjalanan tanpa pelanggaran overspeed.', category: 'Presisi' },
+  { id: 'Tepat Jadwal 100%', title: 'Tepat Jadwal 100%', desc: 'Semua pemberhentian Mode Jadwal tepat waktu.', category: 'Jadwal' },
+  { id: 'Navigator Hujan Jakarta', title: 'Navigator Hujan Jakarta', desc: 'Menaklukkan kondisi rel basah saat cuaca hujan.', category: 'Cuaca & Waktu' },
+  { id: 'Pengemudi Malam Ibu Kota', title: 'Pengemudi Malam Ibu Kota', desc: 'Menuntaskan dinas perjalanan malam hari.', category: 'Cuaca & Waktu' },
 ];
 
 export interface TrainingModuleDef {
@@ -203,22 +245,41 @@ export const GAME_MODES: Record<GameModeId, GameModeDef> = {
   career: {
     id: 'career',
     name: 'Mode Karier',
-    shortDesc: 'Tutorial 6 tahap wajib aksi plus misi dinas masinis resmi dengan XP & kenaikan level.',
+    shortDesc: '6 misi dinas lengkap (semua terbuka!), sistem XP, pangkat masinis & lencana prestasi.',
+    defaultDriving: 'manual',
+    defaultCamera: 'driver',
+    isScored: true,
+  },
+  schedule: {
+    id: 'schedule',
+    name: 'Mode Jadwal Perjalanan',
+    shortDesc: 'Patuhi jadwal keberangkatan & tiba di tiap stasiun dengan target margin ±45 detik.',
     defaultDriving: 'manual',
     defaultCamera: 'driver',
     isScored: true,
   },
   free_drive: {
     id: 'free_drive',
-    name: 'Bebas Jelajah',
-    shortDesc: 'Kendarai bebas tanpa batas waktu, jelajahi seluruh stasiun dan sudut Jakarta.',
+    name: 'Mode Bebas (Free Roam)',
+    shortDesc: 'Kendarai bebas tanpa batas waktu, jelajahi seluruh koridor dan sudut Jakarta.',
     defaultDriving: 'manual',
     isScored: false,
+  },
+  challenge: {
+    id: 'challenge',
+    name: 'Mode Tantangan',
+    shortDesc: 'Easy hingga Expert: keramaian jam sibuk, misi dinamis antarstasiun & skor poin.',
+    defaultDriving: 'manual',
+    defaultTimeHour: 7.75,
+    defaultWeather: 'berawan',
+    defaultCamera: 'driver',
+    isScored: true,
+    timeLimitPenalty: true,
   },
   passenger: {
     id: 'passenger',
     name: 'Mode Penumpang',
-    shortDesc: 'Duduk santai atau berdiri dekat jendela gerbong (ATO) dengan pemandangan Jakarta mulus.',
+    shortDesc: 'Duduk atau berdiri di gerbong (ATO otomatis) menikmati pemandangan jalur layang.',
     defaultDriving: 'ato',
     defaultCamera: 'passenger',
     isScored: false,
@@ -226,7 +287,7 @@ export const GAME_MODES: Record<GameModeId, GameModeDef> = {
   driver: {
     id: 'driver',
     name: 'Mode Masinis',
-    shortDesc: 'Kendali penuh dari kabin masinis dengan persinyalan blok dan batas kecepatan.',
+    shortDesc: 'Kendali penuh dari kabin masinis dengan persinyalan blok, wesel, dan batas kecepatan.',
     defaultDriving: 'manual',
     defaultCamera: 'driver',
     isScored: true,
@@ -234,14 +295,14 @@ export const GAME_MODES: Record<GameModeId, GameModeDef> = {
   auto_goa3: {
     id: 'auto_goa3',
     name: 'Mode Otomatis GoA3',
-    shortDesc: 'Sistem ATO/CBTC mengemudikan kereta otomatis sementara Anda mengawasi pintu & perjalanan.',
+    shortDesc: 'Sistem ATO/CBTC mengemudikan kereta otomatis sementara Anda mengawasi perjalanan.',
     defaultDriving: 'ato',
     defaultCamera: 'front',
     isScored: false,
   },
   training: {
     id: 'training',
-    name: 'Mode Latihan & Pelatihan',
+    name: 'Mode Pelatihan',
     shortDesc: '6 modul praktis terpandu dengan indikator lulus, koreksi kesalahan & laporan evaluasi.',
     defaultDriving: 'manual',
     defaultCamera: 'driver',
@@ -251,7 +312,7 @@ export const GAME_MODES: Record<GameModeId, GameModeDef> = {
   night_drive: {
     id: 'night_drive',
     name: 'Berkendara Malam',
-    shortDesc: 'Rasakan gemerlap lampu gedung Sudirman–Kuningan dan sorot lampu depan kereta.',
+    shortDesc: 'Gemerlap kota malam Sudirman–Kuningan dengan lampu kabin, peron & sorot depan seimbang.',
     defaultDriving: 'manual',
     defaultTimeHour: 20.5,
     defaultWeather: 'cerah',
@@ -268,22 +329,13 @@ export const GAME_MODES: Record<GameModeId, GameModeDef> = {
     defaultCamera: 'driver',
     isScored: true,
   },
-  challenge: {
-    id: 'challenge',
-    name: 'Mode Tantangan',
-    shortDesc: 'Easy hingga Expert: keramaian jam sibuk, misi dinamis antarstasiun, dan skor acak!',
-    defaultDriving: 'manual',
-    defaultTimeHour: 7.75,
-    defaultWeather: 'berawan',
-    defaultCamera: 'driver',
-    isScored: true,
-    timeLimitPenalty: true,
-  },
 };
 
 export const GAME_MODE_LIST: GameModeDef[] = Object.values(GAME_MODES);
 
-const SAVE_KEY = 'lrt_jakarta_jabodebek_sim4d_save_v1';
+export const SAVE_KEY = 'lrt_jakarta_jabodebek_sim4d_save_v1';
+
+export const ALL_CAREER_MISSION_IDS = CAREER_MISSIONS.map((m) => m.id);
 
 export const DEFAULT_SAVE: SaveProgress = {
   completedTrips: 0,
@@ -297,9 +349,13 @@ export const DEFAULT_SAVE: SaveProgress = {
     hard: 0,
     expert: 0,
   },
-  unlockedCareerMissions: ['tutorial_6_tahap', 'dinas_pagi_perintis'],
+  unlockedCareerMissions: [...ALL_CAREER_MISSION_IDS],
   completedTutorialStages: 0,
   trainingBestByModule: {},
+  onTimeTrips: 0,
+  totalStopsServed: 0,
+  bestComfortAvg: 100,
+  scheduleBestScore: 0,
   careerRank: 'Masinis Magang',
   unlockedBadges: [],
   recentTrips: [],
@@ -307,8 +363,11 @@ export const DEFAULT_SAVE: SaveProgress = {
   audio: {
     master: 0.78,
     train: 0.85,
+    brakes: 0.82,
+    doors: 0.88,
     environment: 0.55,
     announcements: 0.9,
+    bgm: 0.35,
     muted: false,
   },
   controls: {
@@ -319,6 +378,15 @@ export const DEFAULT_SAVE: SaveProgress = {
     autoAnnouncement: true,
     trafficCondition: 'auto',
     screenRecordMode: false,
+    adaptiveFps: true,
+    textureQuality: 'high',
+    shadowsEnabled: true,
+    reflectionsEnabled: true,
+    lightingMode: 'seimbang',
+    batterySaver: false,
+    language: 'id',
+    externalCamDistance: 22,
+    defaultDrivingMode: 'manual',
   },
 };
 
@@ -337,7 +405,9 @@ export function loadProgress(): SaveProgress {
         ...(parsed.challengeBestByDifficulty || {}),
       },
       trainingBestByModule: parsed.trainingBestByModule || {},
-      unlockedCareerMissions: parsed.unlockedCareerMissions || [...DEFAULT_SAVE.unlockedCareerMissions],
+      unlockedCareerMissions: Array.from(
+        new Set([...(parsed.unlockedCareerMissions || []), ...ALL_CAREER_MISSION_IDS]),
+      ),
       bestScoreByKey: parsed.bestScoreByKey || {},
       unlockedBadges: parsed.unlockedBadges || [],
       recentTrips: parsed.recentTrips || [],

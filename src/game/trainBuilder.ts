@@ -655,8 +655,8 @@ export function buildTrain(
   const wiperLeft = new THREE.Group();
   const wiperRight = new THREE.Group();
 
-  const headlightSpotLeft = isAiCompanion ? null : new THREE.SpotLight(0xf2f4f8, 0, 125, Math.PI / 7.4, 0.82, 1.25);
-  const headlightSpotRight = isAiCompanion ? null : new THREE.SpotLight(0xf2f4f8, 0, 125, Math.PI / 7.4, 0.82, 1.25);
+  const headlightSpotLeft = isAiCompanion ? null : new THREE.SpotLight(0xfff1d6, 0, 120, Math.PI / 7.2, 0.88, 1.25);
+  const headlightSpotRight = isAiCompanion ? null : new THREE.SpotLight(0xfff1d6, 0, 120, Math.PI / 7.2, 0.88, 1.25);
   const tailLight = isAiCompanion ? null : new THREE.PointLight(0xff2222, 0, 14, 1.35);
   const cabLight = isAiCompanion ? null : new THREE.PointLight(0xfef3c7, 0.95, 9.5, 1.0);
   const interiorPointLights: THREE.PointLight[] = [];

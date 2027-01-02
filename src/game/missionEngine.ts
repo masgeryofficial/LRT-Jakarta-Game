@@ -18,6 +18,7 @@ import {
   TrainingModuleId,
   TrainingStateView,
   TutorialStageView,
+  formatClock,
 } from './types';
 
 export interface MissionStepInput {
@@ -92,6 +93,13 @@ export class MissionStateEngine {
   private passedCurveSegment = false;
   private overspeedDuringTraining = false;
 
+  // Schedule (Jadwal Perjalanan) tracking
+  private scheduleTargets = new Map<number, number>();
+  private scheduleStartHour = 8.2;
+  private scheduleLastDeltaSec = 0;
+  private scheduleOnTimeCount = 0;
+  private scheduleTotalRecorded = 0;
+
   constructor(
     modeId: GameModeId,
     options?: {
@@ -100,6 +108,8 @@ export class MissionStateEngine {
       trainingModuleId?: TrainingModuleId;
       totalStopsTarget?: number;
       nextStationIndex?: number;
+      scheduleStopIndices?: number[];
+      startClockHour?: number;
     },
   ) {
     this.modeId = modeId;
@@ -109,6 +119,14 @@ export class MissionStateEngine {
       CAREER_MISSIONS.find((m) => m.id === options?.careerMissionId) ?? CAREER_MISSIONS[0];
     this.trainingModule =
       TRAINING_MODULES.find((m) => m.id === options?.trainingModuleId) ?? TRAINING_MODULES[0];
+    this.scheduleStartHour = options?.startClockHour ?? 8.2;
+
+    if (options?.scheduleStopIndices && options.scheduleStopIndices.length > 0) {
+      // ~85 real seconds per inter-station leg for authentic commuter schedule
+      options.scheduleStopIndices.forEach((stIdx, legNum) => {
+        this.scheduleTargets.set(stIdx, (legNum + 1) * 85);
+      });
+    }
 
     if (modeId === 'challenge') {
       const targetStops = Math.max(2, Math.min(4, options?.totalStopsTarget || 3));
@@ -231,6 +249,48 @@ export class MissionStateEngine {
         'Gunakan takik rem bertahap B1–B3 lebih awal agar penumpang tetap nyaman.',
       );
     }
+  }
+
+  public recordScheduleStop(stationIdx: number, tripElapsedSec: number): { deltaSec: number; onTime: boolean } {
+    const targetSec = this.scheduleTargets.get(stationIdx);
+    if (typeof targetSec !== 'number') {
+      return { deltaSec: 0, onTime: true };
+    }
+    const deltaSec = Math.round(tripElapsedSec - targetSec);
+    const onTime = Math.abs(deltaSec) <= 45;
+    this.scheduleLastDeltaSec = deltaSec;
+    this.scheduleTotalRecorded += 1;
+    if (onTime) {
+      this.scheduleOnTimeCount += 1;
+      if (this.modeId === 'schedule') {
+        this.awardPoints(85, 'Tiba Tepat Jadwal');
+      }
+    } else if (this.modeId === 'schedule') {
+      this.awardPoints(-25, deltaSec > 0 ? 'Terlambat Jadwal' : 'Terlalu Cepat Jadwal');
+    }
+    return { deltaSec, onTime };
+  }
+
+  public getScheduleView(
+    nextStationIdx: number,
+    tripElapsedSec: number,
+  ): { targetClock: string | null; deltaSec: number; onTimeStopsCount: number } {
+    const targetSec = this.scheduleTargets.get(nextStationIdx);
+    if (typeof targetSec !== 'number') {
+      return {
+        targetClock: null,
+        deltaSec: this.scheduleLastDeltaSec,
+        onTimeStopsCount: this.scheduleOnTimeCount,
+      };
+    }
+    // Engine advances sim clock at dt * 0.008 hr/sec, display commuter target using real-time minute estimate
+    const targetClock = formatClock(this.scheduleStartHour + (targetSec * 0.008));
+    const liveDelta = Math.round(tripElapsedSec - targetSec);
+    return {
+      targetClock,
+      deltaSec: this.modeId === 'schedule' ? liveDelta : this.scheduleLastDeltaSec,
+      onTimeStopsCount: this.scheduleOnTimeCount,
+    };
   }
 
   public step(input: MissionStepInput): void {
@@ -536,12 +596,22 @@ export class MissionStateEngine {
   public getActiveTitle(): string | null {
     if (this.modeId === 'challenge') return `Tantangan · ${this.challengeRule.label}`;
     if (this.modeId === 'career') return this.careerMission.title;
+    if (this.modeId === 'schedule') return 'Jadwal Perjalanan · Margin ±45 dtk';
     if (this.modeId === 'training') return `Pelatihan · ${this.trainingModule.title}`;
     return null;
   }
 
   public getObjectivesView(): MissionObjectiveView[] {
     if (this.modeId === 'challenge') return this.segmentObjectives;
+    if (this.modeId === 'schedule') {
+      return [
+        {
+          id: 'schedule_punctuality',
+          label: `Tepat waktu di tiap stasiun (${this.scheduleOnTimeCount}/${Math.max(1, this.scheduleTotalRecorded)} tepat)`,
+          done: this.scheduleTotalRecorded > 0 && this.scheduleOnTimeCount === this.scheduleTotalRecorded,
+        },
+      ];
+    }
     if (this.modeId === 'career' && !this.careerMission.isTutorial) {
       return [
         {
@@ -561,7 +631,18 @@ export class MissionStateEngine {
 
   public enrichResult(base: MissionResult): MissionResult {
     const out: MissionResult = { ...base };
-    if (this.modeId === 'challenge') {
+    if (this.scheduleTotalRecorded > 0) {
+      out.onTimeStops = this.scheduleOnTimeCount;
+      out.punctualityPercent = Math.round(
+        (this.scheduleOnTimeCount / this.scheduleTotalRecorded) * 100,
+      );
+    }
+    if (this.modeId === 'schedule') {
+      out.xpEarned = Math.max(55, Math.round(base.stopsCompleted * 40 + (out.punctualityPercent ?? 80) * 1.1));
+      if ((out.punctualityPercent ?? 0) === 100 && base.stopsCompleted >= 2) {
+        out.badgeUnlocked = 'Tepat Jadwal 100%';
+      }
+    } else if (this.modeId === 'challenge') {
       out.difficulty = this.difficulty;
       if (this.countdownSeconds !== null && this.countdownSeconds > 30 && base.stopsCompleted >= 2) {
         out.score += 65;

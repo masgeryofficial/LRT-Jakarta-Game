@@ -170,11 +170,12 @@ export function GameHud({
         {/* Minimal Top Status Bar */}
         <div className="flex items-start justify-between gap-2 px-2.5 sm:px-4 pt-safe landscape-short-compact">
           {/* Top-Left: Next Station & Route Context */}
-          <div className="pointer-events-auto min-w-0 max-w-[calc(100%-166px)] min-[380px]:max-w-[calc(100%-194px)] sm:max-w-none bg-[#0b0f18]/88 border border-white/12 rounded-md px-2.5 sm:px-3.5 py-1.5 sm:py-2 flex items-center gap-3 sm:gap-4 text-xs">
+          <div className="pointer-events-auto min-w-0 max-w-[calc(100%-166px)] min-[380px]:max-w-[calc(100%-194px)] sm:max-w-none bg-[#060d1c]/90 border border-[#38bdf8]/20 rounded-xl px-2.5 sm:px-3.5 py-1.5 sm:py-2 flex items-center gap-3 sm:gap-4 text-xs">
             <div className="min-w-0">
               <div className="text-[10px] text-slate-400 font-medium truncate">
                 {telemetry.atStationIndex >= 0 ? 'Stasiun' : 'Berikutnya'}
                 {telemetry.nextStationIsExpansion ? ' · Ekspansi' : ''}
+                {telemetry.destinationStationName ? ` · → ${telemetry.destinationStationName}` : ''}
               </div>
               <div className="font-bold text-white text-xs sm:text-sm leading-tight truncate">
                 {telemetry.atStationIndex >= 0
@@ -260,7 +261,7 @@ export function GameHud({
 
           {/* Top-Right: Clock, Weather, Reset Kamera, Fullscreen, Map & Pause */}
           <div className="pointer-events-auto flex items-center gap-1 min-[380px]:gap-1.5 shrink-0">
-            <div className="hidden sm:flex items-center gap-2 bg-[#0b0f18]/88 border border-white/12 rounded-md px-3 py-2 text-xs tabular-nums min-h-[40px]">
+            <div className="hidden sm:flex items-center gap-2 bg-[#060d1c]/90 border border-[#38bdf8]/20 rounded-xl px-3 py-2 text-xs tabular-nums min-h-[40px]">
               <span className="font-mono font-bold text-white">{telemetry.formattedTime}</span>
               <span className="text-slate-500">·</span>
               <span className="text-slate-300">{WEATHER_LABELS[telemetry.weather]}</span>
@@ -273,10 +274,10 @@ export function GameHud({
               onClick={onResetCamera}
               title="Reset Kamera (R)"
               aria-label="Reset posisi kamera"
-              className={`border rounded-md cursor-pointer min-w-[36px] min-h-[38px] min-[380px]:min-w-[42px] min-[380px]:min-h-[42px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center transition-colors ${
+              className={`border rounded-xl cursor-pointer min-w-[36px] min-h-[38px] min-[380px]:min-w-[42px] min-[380px]:min-h-[42px] lg:min-w-[40px] lg:min-h-[40px] flex items-center justify-center transition-colors ${
                 telemetry.cameraOffsetActive
-                  ? 'bg-sky-700/85 hover:bg-sky-600 border-sky-400 text-white'
-                  : 'bg-[#0b0f18]/88 hover:bg-white/12 active:bg-white/20 border-white/12 text-slate-200'
+                  ? 'bg-[#2563eb] hover:bg-[#1d4ed8] border-[#38bdf8] text-white'
+                  : 'bg-[#060d1c]/90 hover:bg-white/12 active:bg-white/20 border-white/12 text-slate-200'
               }`}
             >
               <RotateCcw className="w-4 h-4" />
@@ -318,7 +319,7 @@ export function GameHud({
           telemetry.trainingState ||
           telemetry.modeId === 'passenger') && (
           <div className="px-2.5 sm:px-4 mt-1.5 flex items-start justify-between gap-2 pointer-events-none">
-            <div className="pointer-events-auto max-w-[min(100%,26rem)] bg-[#0b0f18]/88 border border-white/12 rounded-md overflow-hidden">
+            <div className="pointer-events-auto max-w-[min(100%,26rem)] bg-[#060d1c]/92 border border-[#38bdf8]/25 rounded-xl overflow-hidden">
               <button
                 type="button"
                 onClick={() => setMissionPanelOpen((prev) => !prev)}
@@ -326,11 +327,11 @@ export function GameHud({
               >
                 <div className="flex items-center gap-1.5 min-w-0">
                   {telemetry.trainingState ? (
-                    <GraduationCap className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <GraduationCap className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
                   ) : telemetry.modeId === 'passenger' ? (
                     <Users className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   ) : (
-                    <Target className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <Target className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
                   )}
                   <span className="text-[11px] font-bold text-white truncate">
                     {telemetry.modeId === 'passenger' && !telemetry.missionActiveTitle
@@ -338,12 +339,27 @@ export function GameHud({
                       : telemetry.missionActiveTitle}
                   </span>
                   {telemetry.challengeDifficulty && (
-                    <span className="px-1.5 py-0.5 rounded bg-red-600/30 border border-red-500/40 text-[9px] font-bold uppercase text-red-200 shrink-0">
+                    <span className="px-1.5 py-0.5 rounded bg-[#2563eb]/35 border border-[#38bdf8]/40 text-[9px] font-bold uppercase text-sky-100 shrink-0">
                       {CHALLENGE_DIFFICULTY_LABELS[telemetry.challengeDifficulty]}
                     </span>
                   )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {telemetry.scheduleTargetClock && (
+                    <span
+                      className={`inline-flex items-center gap-1 font-mono text-[10px] font-bold px-1.5 py-0.5 rounded tabular-nums ${
+                        Math.abs(telemetry.scheduleDeltaSec) <= 45
+                          ? 'bg-emerald-600/35 text-emerald-200'
+                          : 'bg-amber-600/40 text-amber-200'
+                      }`}
+                    >
+                      Target {telemetry.scheduleTargetClock} (
+                      {telemetry.scheduleDeltaSec > 0
+                        ? `+${telemetry.scheduleDeltaSec}d`
+                        : `${telemetry.scheduleDeltaSec}d`}
+                      )
+                    </span>
+                  )}
                   {typeof telemetry.missionCountdownSeconds === 'number' && (
                     <span
                       className={`inline-flex items-center gap-1 font-mono text-[10px] font-bold px-1.5 py-0.5 rounded tabular-nums ${
@@ -772,7 +788,7 @@ export function GameHud({
               )}
 
               {/* Always-Visible Compact Core Control Bar (2 tight rows portrait, 1 ultra-thin row landscape) */}
-              <div className="w-full bg-[#0b0f18]/92 border border-white/14 rounded-lg px-2 sm:px-2.5 py-2 landscape-short-compact flex flex-col landscape-short-row gap-1.5 sm:gap-2">
+              <div className="w-full bg-[#060d1c]/94 border border-[#38bdf8]/20 rounded-xl px-2 sm:px-2.5 py-2 landscape-short-compact flex flex-col landscape-short-row gap-1.5 sm:gap-2">
                 {/* Core Group A: Speedometer + Notch Stepper */}
                 <div className="flex items-center justify-between gap-2 min-w-0 landscape-short-row">
                   {/* Digital Speedometer */}
@@ -882,7 +898,7 @@ export function GameHud({
                 <span>Sembunyikan Kontrol (H)</span>
               </button>
 
-              <div className="pointer-events-auto w-full max-w-[980px] bg-[#0b0f18]/90 border border-white/14 rounded-lg px-3 py-2.5 space-y-2">
+              <div className="pointer-events-auto w-full max-w-[980px] bg-[#060d1c]/92 border border-[#38bdf8]/20 rounded-xl px-3 py-2.5 space-y-2">
                 {/* Row 1: Speedometer + Stepped Master Controller + E-Brake + ATO */}
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                   {/* Digital Speedometer */}

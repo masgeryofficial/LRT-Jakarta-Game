@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GraphicsQuality, WeatherType } from './types';
+import { GraphicsQuality, LightingMode, WeatherType } from './types';
 
 export interface EnvironmentRig {
   group: THREE.Group;
@@ -14,6 +14,8 @@ export interface EnvironmentRig {
     focusPos: THREE.Vector3,
     rainMaxParticles: number,
     renderer?: THREE.WebGLRenderer,
+    reflectionsEnabled?: boolean,
+    lightingMode?: LightingMode,
   ) => { nightFactor: number; rainFactor: number };
   dispose: () => void;
 }
@@ -191,6 +193,8 @@ export function createEnvironmentRig(scene: THREE.Scene, isSoftwareGl: boolean):
     focusPos: THREE.Vector3,
     rainMaxParticles: number,
     renderer?: THREE.WebGLRenderer,
+    reflectionsEnabled = true,
+    lightingMode: LightingMode = 'seimbang',
   ): { nightFactor: number; rainFactor: number } => {
     const h = ((timeHour % 24) + 24) % 24;
     const sunAngle = ((h - 6) / 12) * Math.PI;
@@ -251,10 +255,12 @@ export function createEnvironmentRig(scene: THREE.Scene, isSoftwareGl: boolean):
       starMat.opacity = THREE.MathUtils.clamp((nightFactor - 0.3) * 1.35 * (weather === 'berawan' ? 0.5 : 1), 0, 0.9);
     }
 
-    // Refresh procedural PMREM reflection map at most once per full sim hour or weather change (eliminates mid-drive hitch/flash)
-    if (renderer && !isSoftwareGl) {
+    // Refresh procedural PMREM reflection map at most once per full sim hour or weather change
+    if (!reflectionsEnabled) {
+      if (scene.environment !== null) scene.environment = null;
+    } else if (renderer && !isSoftwareGl) {
       const envKey = `${Math.floor(h)}_${weather}`;
-      if (envKey !== lastEnvKey) {
+      if (envKey !== lastEnvKey || scene.environment === null) {
         lastEnvKey = envKey;
         if (!pmremGen) pmremGen = new THREE.PMREMGenerator(renderer);
         envSkyMat.color.copy(skyColor);
@@ -285,23 +291,26 @@ export function createEnvironmentRig(scene: THREE.Scene, isSoftwareGl: boolean):
     const snapY = Math.round(focusPos.y);
     const snapZ = Math.round(focusPos.z);
 
+    const modeBoost = lightingMode === 'sinematik' ? 1.16 : lightingMode === 'hemat' ? 0.86 : 1.0;
+
     if (isDay) {
       sunLight.position.set(snapX + sx * sunDist, Math.max(30, sy * sunDist), snapZ + 65);
       sunLight.color.set(h < 7.2 || h > 16.8 ? 0xffb380 : 0xfff6e0);
-      sunLight.intensity = THREE.MathUtils.lerp(2.4, 0.92, rainFactor * 0.85 + (weather === 'mendung' ? 0.55 : 0));
+      sunLight.intensity =
+        THREE.MathUtils.lerp(2.4, 0.92, rainFactor * 0.85 + (weather === 'mendung' ? 0.55 : 0)) * modeBoost;
       hemiLight.color.set(weather === 'hujan' ? 0x64748b : 0x93c5fd);
       hemiLight.groundColor.set(0x3f4752);
-      hemiLight.intensity = THREE.MathUtils.lerp(0.92, 0.52, rainFactor * 0.5);
-      rimLight.intensity = 0.48;
+      hemiLight.intensity = THREE.MathUtils.lerp(0.92, 0.52, rainFactor * 0.5) * modeBoost;
+      rimLight.intensity = lightingMode === 'hemat' ? 0.2 : 0.48 * modeBoost;
     } else {
       // Balanced crisp nocturnal moonlight + sky ambient fill
       sunLight.position.set(snapX - sx * sunDist, 98, snapZ + 65);
       sunLight.color.set(0xa8c5f0);
-      sunLight.intensity = 0.58;
+      sunLight.intensity = 0.58 * modeBoost;
       hemiLight.color.set(0x3b5998);
       hemiLight.groundColor.set(0x1e293b);
-      hemiLight.intensity = 0.62;
-      rimLight.intensity = 0.36;
+      hemiLight.intensity = 0.62 * modeBoost;
+      rimLight.intensity = lightingMode === 'hemat' ? 0.14 : 0.36 * modeBoost;
     }
     sunLight.target.position.set(snapX, snapY, snapZ);
 
