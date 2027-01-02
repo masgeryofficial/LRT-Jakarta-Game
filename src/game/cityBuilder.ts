@@ -1258,7 +1258,12 @@ export function buildJakartaCity(
   }
 
   let simClock = 0;
+  let trafficTick = 0;
+  let lastGateBucket = -1;
   let currentQuality: GraphicsQuality = 'medium';
+  const activeSet = new Set<MovingVehicle>();
+  const activeRedS: number[] = [];
+  const visibleInBucket: MovingVehicle[] = [];
 
   const setGraphicsQuality = (quality: GraphicsQuality) => {
     currentQuality = quality;
@@ -1282,6 +1287,7 @@ export function buildJakartaCity(
     trafficCondition: TrafficCondition = 'auto',
   ) => {
     simClock += dt;
+    trafficTick += 1;
     textures.waterMap.offset.y += dt * 0.14;
 
     if (krlTrain) {
@@ -1295,18 +1301,26 @@ export function buildJakartaCity(
     }
 
     const cycle = 21.5;
-    const activeRedS: number[] = [];
-    trafficGates.forEach((gate, idx) => {
-      if (!gate.group.visible) return;
-      const phase = (simClock + idx * 5.2) % cycle;
-      const isGreen = phase < 12;
-      const isYellow = phase >= 12 && phase < 14.5;
-      const isRed = phase >= 14.5;
-      if (isRed) activeRedS.push(gate.s);
-      gate.greenMats.forEach((m) => m.color.setHex(isGreen ? 0x22c55e : 0x062412));
-      gate.yellowMats.forEach((m) => m.color.setHex(isYellow ? 0xf59e0b : 0x261c05));
-      gate.redMats.forEach((m) => m.color.setHex(isRed ? 0xef4444 : 0x260909));
-    });
+    const gateBucket = Math.floor(simClock * 4);
+    if (gateBucket !== lastGateBucket) {
+      lastGateBucket = gateBucket;
+      activeRedS.length = 0;
+      for (let idx = 0; idx < trafficGates.length; idx++) {
+        const gate = trafficGates[idx];
+        if (!gate.group.visible) continue;
+        const phase = (simClock + idx * 5.2) % cycle;
+        const isGreen = phase < 12;
+        const isYellow = phase >= 12 && phase < 14.5;
+        const isRed = phase >= 14.5;
+        if (isRed) activeRedS.push(gate.s);
+        const gHex = isGreen ? 0x22c55e : 0x062412;
+        const yHex = isYellow ? 0xf59e0b : 0x261c05;
+        const rHex = isRed ? 0xef4444 : 0x260909;
+        for (let m = 0; m < gate.greenMats.length; m++) gate.greenMats[m].color.setHex(gHex);
+        for (let m = 0; m < gate.yellowMats.length; m++) gate.yellowMats[m].color.setHex(yHex);
+        for (let m = 0; m < gate.redMats.length; m++) gate.redMats[m].color.setHex(rHex);
+      }
+    }
 
     const glow = Math.max(nightFactor, rainFactor * 0.7);
     vehicleHeadMat.color.setRGB(0.86 + glow * 0.14, 0.86 + glow * 0.12, 0.78 + glow * 0.12);
@@ -1324,22 +1338,25 @@ export function buildJakartaCity(
     const condSpeedMul = effectiveCond === 'macet' ? 0.36 : effectiveCond === 'ramai' ? 0.85 : 1.18;
     const condHeadway = effectiveCond === 'macet' ? 3.0 : effectiveCond === 'ramai' ? 6.2 : 9.0;
 
-    const qualityFactor = currentQuality === 'low' ? 0.55 : currentQuality === 'medium' ? 0.8 : 1.0;
+    const qualityFactor = currentQuality === 'low' ? 0.48 : currentQuality === 'medium' ? 0.72 : currentQuality === 'high' ? 0.88 : 1.0;
     const activeCount = Math.min(
       maxVehicles,
-      Math.max(18, Math.round(maxVehicles * condDensity * densityScale * qualityFactor)),
+      Math.max(16, Math.round(maxVehicles * condDensity * densityScale * qualityFactor)),
     );
-    const activeCullRadius = Math.max(700, Math.min(drawDistance * 0.85, 1650));
+    const activeCullRadius = Math.max(580, Math.min(drawDistance * 0.72, 1380));
 
-    // Enforce clean non-overlapping headway per lane bucket!
-    const activeSet = new Set<MovingVehicle>();
+    // Reuse pre-allocated Set to avoid per-frame GC stalls
+    activeSet.clear();
     for (let i = 0; i < activeCount; i++) {
       activeSet.add(vehicles[i]);
     }
 
-    for (const bucket of laneBuckets) {
-      const visibleInBucket: MovingVehicle[] = [];
-      for (const v of bucket) {
+    const updateDistantCurves = trafficTick % 2 === 0;
+    for (let bIdx = 0; bIdx < laneBuckets.length; bIdx++) {
+      const bucket = laneBuckets[bIdx];
+      visibleInBucket.length = 0;
+      for (let j = 0; j < bucket.length; j++) {
+        const v = bucket[j];
         if (!activeSet.has(v)) {
           v.mesh.visible = false;
           continue;
@@ -1349,7 +1366,9 @@ export function buildJakartaCity(
 
       if (visibleInBucket.length === 0) continue;
       // Sort along travel direction so index k is cleanly behind index k+1
-      visibleInBucket.sort((a, b) => (a.dir === 1 ? a.s - b.s : b.s - a.s));
+      if (visibleInBucket.length > 1) {
+        visibleInBucket.sort((a, b) => (a.dir === 1 ? a.s - b.s : b.s - a.s));
+      }
 
       for (let k = 0; k < visibleInBucket.length; k++) {
         const v = visibleInBucket[k];
@@ -1357,7 +1376,8 @@ export function buildJakartaCity(
         let capSpeed = v.baseSpeed;
 
         if (v.type !== 'ambulance' && v.type !== 'police') {
-          for (const rS of activeRedS) {
+          for (let r = 0; r < activeRedS.length; r++) {
+            const rS = activeRedS[r];
             const distAhead = v.dir === 1 ? rS - v.s : v.s - rS;
             if (distAhead > 4 && distAhead < 24) {
               mustSlowOrStop = true;
@@ -1383,6 +1403,19 @@ export function buildJakartaCity(
         const targetSpeed = mustSlowOrStop ? 0 : capSpeed * condSpeedMul * rainSlow;
         v.currentSpeed = THREE.MathUtils.damp(v.currentSpeed, targetSpeed, 4.2, dt);
 
+        v.s += v.dir * v.currentSpeed * dt;
+        if (v.s > track.totalLength - 4) v.s = 6;
+        if (v.s < 4) v.s = track.totalLength - 6;
+
+        // Distance-based LOD culling: hide meshes beyond active radius while advancing logical position
+        const distFromPlayer = Math.abs(v.s - playerS);
+        const vis = distFromPlayer <= activeCullRadius;
+        v.mesh.visible = vis;
+        if (!vis) continue;
+
+        // Distant vehicles update curve matrix every 2nd frame to cut spline lookup cost sharply
+        if (distFromPlayer > 360 && !updateDistantCurves) continue;
+
         v.tailMat.color.setHex(
           mustSlowOrStop || v.currentSpeed < 2.2 || v.currentSpeed < targetSpeed - 1.5
             ? 0xff1f1f
@@ -1391,17 +1424,9 @@ export function buildJakartaCity(
               : 0x6b1414,
         );
 
-        v.s += v.dir * v.currentSpeed * dt;
-        if (v.s > track.totalLength - 4) v.s = 6;
-        if (v.s < 4) v.s = track.totalLength - 6;
-
-        // Distance-based LOD culling: hide meshes far beyond active drawDistance while advancing logical position
-        const distFromPlayer = Math.abs(v.s - playerS);
-        v.mesh.visible = distFromPlayer <= activeCullRadius;
-        if (!v.mesh.visible) continue;
-
-        track.centerCurve.getPointAt(THREE.MathUtils.clamp(v.s / track.totalLength, 0.001, 0.999), pos);
-        track.centerCurve.getTangentAt(THREE.MathUtils.clamp(v.s / track.totalLength, 0.001, 0.999), tan).normalize();
+        const u = THREE.MathUtils.clamp(v.s / track.totalLength, 0.001, 0.999);
+        track.centerCurve.getPointAt(u, pos);
+        track.centerCurve.getTangentAt(u, tan).normalize();
         tan.y = 0;
         tan.normalize();
         right.crossVectors(tan, up).normalize();

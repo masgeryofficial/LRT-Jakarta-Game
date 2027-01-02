@@ -242,7 +242,10 @@ export class LrtSimulatorEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && GRAPHICS_PRESETS[initialQuality].shadows;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type =
+      initialQuality === 'ultra' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, GRAPHICS_PRESETS[initialQuality].pixelRatioCap),
     );
@@ -266,9 +269,10 @@ export class LrtSimulatorEngine {
 
     this.textures = createProceduralTexturePack();
     this.envRig = createEnvironmentRig(this.scene, this.isSoftwareGl);
+    this.envRig.setGraphicsQuality(initialQuality);
     this.scene.add(this.envRig.group);
-    this.stationNightLightA = new THREE.PointLight(0xfff4d6, 0, 56, 0.85);
-    this.stationNightLightB = new THREE.PointLight(0xfff4d6, 0, 56, 0.85);
+    this.stationNightLightA = new THREE.PointLight(0xeef5ff, 0, 72, 0.78);
+    this.stationNightLightB = new THREE.PointLight(0xeef5ff, 0, 72, 0.78);
     this.aiTrainLight = new THREE.PointLight(0xfef9c3, 0, 22, 1.0);
     this.scene.add(this.stationNightLightA, this.stationNightLightB, this.aiTrainLight);
     this.activePixelRatioCap = this.isSoftwareGl
@@ -560,6 +564,10 @@ export class LrtSimulatorEngine {
     this.graphicsQuality = quality;
     const p = GRAPHICS_PRESETS[quality];
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && p.shadows;
+    this.renderer.shadowMap.type = quality === 'ultra' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.envRig.setGraphicsQuality(quality);
     this.syncRendererResolution(true);
     this.camera.near = 0.42;
     this.camera.far = p.drawDistance;
@@ -572,21 +580,34 @@ export class LrtSimulatorEngine {
     if (this.isSoftwareGl) return;
     const p = GRAPHICS_PRESETS[this.graphicsQuality];
     const baseCap = Math.min(window.devicePixelRatio, p.pixelRatioCap);
-    let targetCap = baseCap;
-    if (this.screenRecordMode) {
+    const minCap = Math.min(
+      baseCap,
+      this.graphicsQuality === 'low'
+        ? 0.72
+        : this.graphicsQuality === 'medium'
+          ? 0.78
+          : this.graphicsQuality === 'high'
+            ? 0.85
+            : 0.95,
+    );
+    let targetCap = this.activePixelRatioCap;
+    if (force) {
+      targetCap = this.screenRecordMode ? Math.min(1.0, baseCap) : baseCap;
+    } else if (this.screenRecordMode) {
       targetCap = Math.min(1.0, baseCap);
-      this.renderer.shadowMap.autoUpdate = false;
     } else {
-      this.renderer.shadowMap.autoUpdate = true;
-      if (this.avgFrameDt > 0.024) {
-        targetCap = Math.min(1.0, baseCap);
-      } else if (this.avgFrameDt < 0.0185) {
-        targetCap = baseCap;
+      // Smooth hysteresis adaptive scaling keeps FPS rock-steady across Low–Ultra without oscillating sharpness
+      if (this.avgFrameDt > 0.028) {
+        targetCap = Math.max(minCap, this.activePixelRatioCap - 0.14);
+      } else if (this.avgFrameDt > 0.0225) {
+        targetCap = Math.max(minCap, this.activePixelRatioCap - 0.08);
+      } else if (this.avgFrameDt < 0.0172) {
+        targetCap = Math.min(baseCap, this.activePixelRatioCap + 0.06);
       } else {
         targetCap = Math.min(this.activePixelRatioCap, baseCap);
       }
     }
-    if (force || Math.abs(targetCap - this.activePixelRatioCap) > 0.05) {
+    if (force || Math.abs(targetCap - this.activePixelRatioCap) > 0.04) {
       this.activePixelRatioCap = targetCap;
       this.renderer.setPixelRatio(targetCap);
     }
@@ -1124,11 +1145,20 @@ export class LrtSimulatorEngine {
       const clampedRawDt = Math.min(0.1, Math.max(0.001, rawDt));
       this.avgFrameDt = this.avgFrameDt * 0.92 + clampedRawDt * 0.08;
       this.frameCounter += 1;
-      if (this.frameCounter % 20 === 0) {
+      if (this.frameCounter % 24 === 0) {
         this.syncRendererResolution(false);
       }
-      if (this.renderer.shadowMap.enabled && !this.renderer.shadowMap.autoUpdate && this.frameCounter % 3 === 0) {
-        this.renderer.shadowMap.needsUpdate = true;
+      if (this.renderer.shadowMap.enabled) {
+        const shadowStride = this.screenRecordMode
+          ? 4
+          : this.graphicsQuality === 'medium'
+            ? 3
+            : this.graphicsQuality === 'high'
+              ? 2
+              : 1;
+        if (this.frameCounter % shadowStride === 0) {
+          this.renderer.shadowMap.needsUpdate = true;
+        }
       }
 
       const dt = Math.min(0.05, clampedRawDt);
@@ -1621,7 +1651,12 @@ export class LrtSimulatorEngine {
     this.train.headlightsFront.emissiveIntensity = this.lightsOn ? 1.95 + nightFactor * 0.65 : 0.15;
     this.train.headlightsRear.emissiveIntensity = this.lightsOn ? 1.85 + nightFactor * 0.55 : 0.15;
     if (this.train.cabLight) this.train.cabLight.intensity = this.cabLightOn ? 0.95 + nightFactor * 1.1 : 0.15;
-    const intPointPower = 1.1 + nightFactor * 1.9;
+    const showInteriorPoints =
+      this.graphicsQuality !== 'low' ||
+      this.cameraMode === 'passenger' ||
+      this.cameraMode === 'interior' ||
+      this.doorProgress > 0.05;
+    const intPointPower = showInteriorPoints ? 1.1 + nightFactor * 1.9 : 0;
     this.train.interiorPointLights.forEach((pLight) => {
       pLight.intensity = intPointPower;
     });
@@ -2138,7 +2173,7 @@ export class LrtSimulatorEngine {
       this._frontPos.y + 5.2,
       this._frontPos.z - this._frontRight.z * 5.2,
     );
-    const power = nightFactor * 5.5;
+    const power = nightFactor * 8.2;
     this.stationNightLightA.intensity = power;
     this.stationNightLightB.intensity = power;
   }

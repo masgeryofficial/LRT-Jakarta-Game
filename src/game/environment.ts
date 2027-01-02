@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { WeatherType } from './types';
+import { GraphicsQuality, WeatherType } from './types';
 
 export interface EnvironmentRig {
   group: THREE.Group;
   sunLight: THREE.DirectionalLight;
   hemiLight: THREE.HemisphereLight;
   rainPoints: THREE.Points;
+  setGraphicsQuality: (quality: GraphicsQuality) => void;
   update: (
     dt: number,
     timeHour: number,
@@ -326,11 +327,34 @@ export function createEnvironmentRig(scene: THREE.Scene, isSoftwareGl: boolean):
     return { nightFactor, rainFactor };
   };
 
+  let currentShadowSize = isSoftwareGl ? 512 : 1024;
+  const setGraphicsQuality = (quality: GraphicsQuality) => {
+    const wantCast = !isSoftwareGl && quality !== 'low';
+    sunLight.castShadow = wantCast;
+    rimLight.intensity = quality === 'low' ? 0 : 0.48;
+    const nextSize = isSoftwareGl
+      ? 512
+      : quality === 'ultra'
+        ? 1536
+        : quality === 'high'
+          ? 1024
+          : 512;
+    if (nextSize !== currentShadowSize) {
+      currentShadowSize = nextSize;
+      sunLight.shadow.mapSize.set(nextSize, nextSize);
+      if (sunLight.shadow.map) {
+        sunLight.shadow.map.dispose();
+        sunLight.shadow.map = null;
+      }
+    }
+  };
+
   return {
     group,
     sunLight,
     hemiLight,
     rainPoints,
+    setGraphicsQuality,
     update,
     dispose: () => {
       envRT?.dispose();

@@ -72,7 +72,7 @@ export interface BuiltTrack {
 }
 
 export const TRACK_OFFSET = 2.6; // 5.2m center-to-center track spacing (2.45m safe gap between wide trains!)
-export const STATION_ZONE_HALF_LEN = 62; // Matches 114m curved station platforms + margin
+export const STATION_ZONE_HALF_LEN = 57.5; // Meets 114m curved station ends flush without hollow side notches
 export const SWITCH_ZONE_LENGTH = 48; // Smooth 48m S-curve double crossover (safe @ 25 km/h)
 export const SWITCH_SPEED_LIMIT_KMH = 25;
 

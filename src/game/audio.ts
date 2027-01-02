@@ -847,6 +847,7 @@ export class LrtAudioEngine {
 
   public prefetchVoice(text: string, style?: string): void {
     if (!this.initialized || !this.ctx || this.settings.muted || this.settings.announcements <= 0.01) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     if (this.ttsRateLimitedUntil > Date.now()) return;
     void this.fetchVoiceBuffer(text, style).catch(() => {});
   }
@@ -857,6 +858,11 @@ export class LrtAudioEngine {
     const cacheKey = `${style || 'default'}::${normalized}`;
     const cached = this.paBufferCache.get(cacheKey);
     if (cached) return cached;
+
+    // Skip server TTS instantly when offline so local speech or silence responds with zero lag
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return null;
+    }
 
     // Even during cooldown, still hit /api/tts ONLY if we haven't already hit the server 429 cooldown
     if (this.ttsRateLimitedUntil > Date.now()) {

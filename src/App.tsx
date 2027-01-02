@@ -27,7 +27,9 @@ import {
   RouteMapModal,
   SettingsModal,
 } from './components/Modals';
+import { WifiOff } from 'lucide-react';
 import { useFullscreen } from './pwa/useFullscreen';
+import { useOnlineStatus, usePwaInstall } from './pwa/usePwaInstall';
 
 type ScreenState = 'menu' | 'playing' | 'paused';
 
@@ -61,6 +63,8 @@ export default function App() {
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const { isFullscreen, toggleFullscreen } = useFullscreen();
+  const isOnline = useOnlineStatus();
+  usePwaInstall();
 
   useEffect(() => {
     configRef.current = config;
@@ -334,6 +338,18 @@ export default function App() {
               Muat Ulang Simulator
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Subtle non-blocking Offline Mode indicator (only visible without WiFi/cellular data) */}
+      {!isOnline && screen !== 'menu' && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-[max(0.65rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-40 pointer-events-none flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-950/85 border border-amber-400/50 text-amber-200 text-[11px] font-semibold shadow-lg backdrop-blur-sm"
+        >
+          <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          <span>Mode Offline</span>
         </div>
       )}
 

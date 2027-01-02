@@ -822,6 +822,7 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
   const curveTan = new THREE.Vector3();
   const curveRight = new THREE.Vector3();
   let firstFrame = true;
+  let crowdTick = 0;
 
   const update = (
     dt: number,
@@ -832,6 +833,11 @@ export function buildStationHumans(route: RouteDef, track: BuiltTrack): BuiltSta
     rushFactor: number,
     densityScale: number,
   ) => {
+    crowdTick += 1;
+    // Update every frame only when actively boarding/opening doors or first frame; otherwise alternate frames for silky FPS
+    if (!firstFrame && !doorsOpen && crowdTick % 2 !== 0) {
+      return;
+    }
     const visibleRatio = THREE.MathUtils.clamp((0.48 + rushFactor * 0.52) * densityScale, 0.25, 1.0);
     let anyDirty = false;
 

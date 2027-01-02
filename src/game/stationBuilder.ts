@@ -91,8 +91,9 @@ export function buildAllStations(
   const platformMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.platformMap,
-      roughness: 0.72,
-      metalness: 0.08,
+      roughness: 0.24,
+      metalness: 0.22,
+      envMapIntensity: 1.55,
       polygonOffset: true,
       polygonOffsetFactor: 1,
       polygonOffsetUnits: 1,
@@ -100,34 +101,34 @@ export function buildAllStations(
   );
   const steelFrameMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      metalness: 0.72,
-      roughness: 0.36,
+      color: 0x1e293b,
+      metalness: 0.78,
+      roughness: 0.28,
     }),
   );
   const glassCanopyStdMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xbfe6ff,
+      color: 0xcbe8ff,
       transparent: true,
-      opacity: 0.30,
-      roughness: 0.05,
+      opacity: 0.26,
+      roughness: 0.04,
       metalness: 0.24,
-      envMapIntensity: 1.55,
+      envMapIntensity: 1.85,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
   );
   const glassCanopyPhysMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0xd0ecff,
+      color: 0xd9f0ff,
       transparent: true,
-      opacity: 0.28,
-      roughness: 0.04,
+      opacity: 0.24,
+      roughness: 0.03,
       metalness: 0.14,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
-      reflectivity: 0.92,
-      envMapIntensity: 1.75,
+      clearcoatRoughness: 0.03,
+      reflectivity: 0.96,
+      envMapIntensity: 2.0,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
@@ -136,25 +137,25 @@ export function buildAllStations(
     new THREE.MeshStandardMaterial({
       color: 0xdbeafe,
       transparent: true,
-      opacity: 0.27,
-      roughness: 0.04,
+      opacity: 0.25,
+      roughness: 0.03,
       metalness: 0.22,
-      envMapIntensity: 1.65,
+      envMapIntensity: 1.9,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
   );
   const psdGlassPhysMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0xe6f2ff,
+      color: 0xeaf4ff,
       transparent: true,
-      opacity: 0.25,
-      roughness: 0.03,
+      opacity: 0.22,
+      roughness: 0.02,
       metalness: 0.12,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.03,
-      reflectivity: 0.95,
-      envMapIntensity: 1.85,
+      clearcoatRoughness: 0.02,
+      reflectivity: 0.98,
+      envMapIntensity: 2.1,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
@@ -163,36 +164,50 @@ export function buildAllStations(
   const glassCanopyInstMeshes: THREE.InstancedMesh[] = [];
   const psdEndGlassInstMeshes: THREE.InstancedMesh[] = [];
   const psdTrimMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.78, roughness: 0.28 }),
+    new THREE.MeshStandardMaterial({ color: 0x16202e, metalness: 0.82, roughness: 0.24 }),
   );
   const psdSafetyBandMat = trackMat(
     new THREE.MeshBasicMaterial({ color: 0xfacc15 }),
   );
   const benchMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.45, roughness: 0.5 }),
+    new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.55, roughness: 0.36 }),
   );
   const kioskMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45, metalness: 0.1 }),
+    new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.25,
+      metalness: 0.65,
+    }),
   );
   const accentMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(route.accentHex),
-      roughness: 0.38,
-      metalness: 0.2,
+      roughness: 0.35,
+      metalness: 0.22,
     }),
   );
   const fasciaBatchMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.36,
-      metalness: 0.2,
+      color: 0x94a3b8,
+      roughness: 0.26,
+      metalness: 0.62,
+    }),
+  );
+  const endPanelMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.42,
+      metalness: 0.34,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
     }),
   );
   const roofBatchMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      metalness: 0.55,
-      roughness: 0.38,
+      metalness: 0.62,
+      roughness: 0.30,
       side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: 1,
@@ -217,9 +232,9 @@ export function buildAllStations(
   const sharedLightsMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      emissive: 0xfff7ed,
-      emissiveIntensity: 0.35,
-      roughness: 0.3,
+      emissive: 0xeef6ff,
+      emissiveIntensity: 0.42,
+      roughness: 0.22,
     }),
   );
 
@@ -249,6 +264,18 @@ export function buildAllStations(
   const kioskSigns: Placement[] = [];
   const cctvs: Placement[] = [];
   const stopBoards: Placement[] = [];
+  const backWallMullions: Placement[] = [];
+  const backWallRails: Placement[] = [];
+  const endBalCurbs: Placement[] = [];
+  const endBalGlass: Placement[] = [];
+  const endBalFrames: Placement[] = [];
+  const endUnderAprons: Placement[] = [];
+  const innerSkirts: Placement[] = [];
+  const endWingPanels: Placement[] = [];
+  const endWingGlass: Placement[] = [];
+  const endWingFrames: Placement[] = [];
+  const endWingMullions: Placement[] = [];
+  const endCornerSeals: Placement[] = [];
   const cbdRoofs: Placement[] = [];
   const cbdSkylights: Placement[] = [];
   const archRoofs: Placement[] = [];
@@ -284,15 +311,28 @@ export function buildAllStations(
   const endScreenRailGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.09, 1.0));
   const endScreenBandGeo = trackGeo(new THREE.BoxGeometry(0.095, 0.055, 1.0));
 
-  const benchGeo = trackGeo(new THREE.BoxGeometry(0.65, 0.48, 3.6));
+  const benchGeo = trackGeo(new THREE.BoxGeometry(0.62, 0.46, 3.6));
   const gateGeo = trackGeo(new THREE.BoxGeometry(2.6, 0.95, 1.1));
-  const tvmGeo = trackGeo(new THREE.BoxGeometry(0.95, 1.75, 0.72));
-  const kioskGeo = trackGeo(new THREE.BoxGeometry(1.75, 2.35, 4.5));
-  const kioskSignGeo = trackGeo(new THREE.BoxGeometry(0.12, 0.42, 4.3));
+  const tvmGeo = trackGeo(new THREE.BoxGeometry(0.55, 1.72, 0.68));
+  const kioskGeo = trackGeo(new THREE.BoxGeometry(0.62, 2.18, 3.6));
+  const kioskSignGeo = trackGeo(new THREE.BoxGeometry(0.06, 0.28, 3.4));
   const cctvGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.14, 0.32));
   const endSignGeo = trackGeo(new THREE.PlaneGeometry(9.6, 2.2));
   const platSignGeo = trackGeo(new THREE.PlaneGeometry(5.2, 1.3));
   const stopBoardGeo = trackGeo(new THREE.BoxGeometry(0.95, 0.42, 0.08));
+  const backMullionGeo = trackGeo(new THREE.BoxGeometry(0.12, 2.62, 0.12));
+  const backRailGeo = trackGeo(new THREE.BoxGeometry(0.15, 0.11, SEG_MESH_LEN));
+  const endBalCurbGeo = trackGeo(new THREE.BoxGeometry(PLAT_WIDTH, 0.72, 0.24));
+  const endBalGlassGeo = trackGeo(new THREE.BoxGeometry(PLAT_WIDTH - 0.18, 0.94, 0.06));
+  const endBalRailGeo = trackGeo(new THREE.BoxGeometry(PLAT_WIDTH + 0.04, 0.08, 0.16));
+  const endUnderApronGeo = trackGeo(new THREE.BoxGeometry(PLAT_WIDTH, 1.12, 0.26));
+  const innerSkirtGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.80, SEG_MESH_LEN));
+  const endWingSegLen = 2.95;
+  const endWingPanelGeo = trackGeo(new THREE.BoxGeometry(0.24, 2.02, endWingSegLen));
+  const endWingGlassGeo = trackGeo(new THREE.BoxGeometry(0.08, 1.24, endWingSegLen - 0.08));
+  const endWingRailGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.11, endWingSegLen));
+  const endWingMullionGeo = trackGeo(new THREE.BoxGeometry(0.16, 1.42, 0.14));
+  const endCornerSealGeo = trackGeo(new THREE.BoxGeometry(0.46, 2.52, 0.28));
 
   // Math helpers for level curved frame transforms
   const tmpPos = new THREE.Vector3();
@@ -381,18 +421,9 @@ export function buildAllStations(
     const stGroup = new THREE.Group();
     const psdPairs: StationPsdPair[] = [];
 
-    const roofColor =
-      st.archetype === 'cbd_glass'
-        ? 0x1e293b
-        : st.archetype === 'mall_plaza'
-          ? 0xf1f5f9
-          : st.archetype === 'transit_arch'
-            ? 0x334155
-            : st.archetype === 'depot_terminus'
-              ? 0x475569
-              : 0x3f6212;
-    const fasciaHex = st.isExpansion ? 0xf59e0b : routeAccentHex;
-    const isGlassWall = st.archetype === 'cbd_glass';
+    // Unified modern architectural glass-and-steel station styling across ALL LRT Jakarta & Jabodebek stations
+    const roofColor = st.isExpansion ? 0x5c6b7a : 0x6b7c8d;
+    const fasciaHex = 0x94a3b8;
 
     // 1. Curved lower concourse (3 segments × 21m)
     [-21, 0, 21].forEach((cz) => {
@@ -437,51 +468,81 @@ export function buildAllStations(
         const px = side * PLAT_CENTER_X;
 
         pushPlacement(platDecks, fr.pos, fr.quat, px, 0.72 + altY, 0);
+        // Under-platform inner grey skirt sealing the hollow edge gap above the concrete viaduct deck
+        pushPlacement(innerSkirts, fr.pos, fr.quat, side * (PLAT_INNER_EDGE + 0.09), -0.14 + altY, 0);
+        // Double crisp yellow safety edge lines (inner PSD side + outer glass balustrade side)
         pushPlacement(yellowLines, fr.pos, fr.quat, side * (PLAT_INNER_EDGE + 0.20), 1.216 + altY, 0);
-        pushPlacement(
-          isGlassWall ? backWallsGlass : backWallsSolid,
-          fr.pos,
-          fr.quat,
-          side * (PLAT_OUTER_X - 0.12 + altX),
-          2.45,
-          0,
-        );
-        pushPlacement(fascias, fr.pos, fr.quat, side * (PLAT_OUTER_X + 0.04 + altX), 5.65 + altY, 0, {
+        pushPlacement(yellowLines, fr.pos, fr.quat, side * (PLAT_OUTER_X - 0.34), 1.216 + altY, 0);
+
+        // Full framed outer glass curtain wall so city skyline gleams through cleanly on ALL stations
+        const outerX = side * (PLAT_OUTER_X - 0.12 + altX);
+        pushPlacement(backWallsGlass, fr.pos, fr.quat, outerX, 2.48, 0);
+        pushPlacement(backWallRails, fr.pos, fr.quat, outerX, 1.38, 0);
+        pushPlacement(backWallRails, fr.pos, fr.quat, outerX, 1.98, 0);
+        pushPlacement(backWallRails, fr.pos, fr.quat, outerX, 3.74, 0);
+        pushPlacement(backWallMullions, fr.pos, fr.quat, outerX, 2.50, -SEG_LEN * 0.5);
+
+        pushPlacement(fascias, fr.pos, fr.quat, side * (PLAT_OUTER_X + 0.04 + altX), 5.95 + altY, 0, {
           color: fasciaHex,
         });
-        pushPlacement(psdHeaders, fr.pos, fr.quat, side * (PSD_X + altX), 3.28 + altY, 0);
+        pushPlacement(psdHeaders, fr.pos, fr.quat, side * (PSD_X + altX), 3.24 + altY, 0);
 
+        // Bright cool-white linear LED canopy lighting (center strip + outer wall cove + inner soffit strip)
         if (i >= 1 && i <= CURVE_SEGMENTS - 2) {
-          pushPlacement(lamps, fr.pos, fr.quat, px, 5.42 + altY, 0);
+          pushPlacement(lamps, fr.pos, fr.quat, px, 5.66 + altY, 0);
+          pushPlacement(lamps, fr.pos, fr.quat, side * (PLAT_OUTER_X - 0.24 + altX), 3.66 + altY, 0, {
+            scale: new THREE.Vector3(0.45, 0.8, 1),
+          });
+          pushPlacement(lamps, fr.pos, fr.quat, side * (PSD_X + 0.45 + altX), 5.66 + altY, 0, {
+            scale: new THREE.Vector3(0.5, 0.9, 1),
+          });
         }
       });
 
-      if (st.archetype === 'cbd_glass') {
-        pushPlacement(cbdRoofs, fr.pos, fr.quat, 0, 6.25 + altY, 0, { color: roofColor });
-        if (i >= 1 && i <= CURVE_SEGMENTS - 2) {
-          pushPlacement(cbdSkylights, fr.pos, fr.quat, 0, 6.38 + altY, 0);
-        }
-      } else if (st.archetype === 'transit_arch') {
-        pushPlacement(archRoofs, fr.pos, fr.quat, 0, 4.4 + altY, 0, {
-          scale: new THREE.Vector3(1, 0.34, 1),
-          color: roofColor,
-        });
-      } else if (st.archetype === 'mall_plaza') {
-        [-1, 1].forEach((side) => {
-          pushPlacement(mallWings, fr.pos, fr.quat, side * 5.2, 6.15 + altY, 0, {
-            rotZ: side * 0.14,
-            color: roofColor,
-          });
-        });
-      } else {
-        [-1, 1].forEach((side) => {
-          pushPlacement(slopeRoofs, fr.pos, fr.quat, side * 5.0, 6.15 + altY, 0, {
-            rotZ: side * -0.18,
-            color: roofColor,
-          });
-        });
+      // Sleek uniform modern cantilevered flat-beam canopy with central glazed skylight ribbon
+      pushPlacement(cbdRoofs, fr.pos, fr.quat, 0, 6.24 + altY, 0, { color: roofColor });
+      if (i >= 1 && i <= CURVE_SEGMENTS - 2) {
+        pushPlacement(cbdSkylights, fr.pos, fr.quat, 0, 6.38 + altY, 0);
       }
     }
+
+    // Platform-end architectural safety parapet + under-platform grey apron + framed glass wing-walls
+    [-STATION_HALF_LEN, STATION_HALF_LEN].forEach((endZ) => {
+      const endSign = endZ < 0 ? -1 : 1;
+      const fr = sampleLevelFrame(sDist + endZ);
+      [-1, 1].forEach((sideNum) => {
+        const side = sideNum as -1 | 1;
+        const cx = side * PLAT_CENTER_X;
+        pushPlacement(endBalCurbs, fr.pos, fr.quat, cx, 1.56, 0);
+        pushPlacement(endUnderAprons, fr.pos, fr.quat, cx, -0.31, 0);
+        pushPlacement(endBalFrames, fr.pos, fr.quat, cx, 1.94, 0);
+        pushPlacement(endBalGlass, fr.pos, fr.quat, cx, 2.43, 0);
+        pushPlacement(endBalFrames, fr.pos, fr.quat, cx, 2.94, 0);
+        // 4 vertical steel balustrade posts framing 3 crisp glass bays across the platform width
+        for (let bp = 0; bp <= 3; bp++) {
+          const postX = side * (PLAT_INNER_EDGE + 0.08 + (bp / 3) * (PLAT_WIDTH - 0.16));
+          pushPlacement(endBalFrames, fr.pos, fr.quat, postX, 2.44, 0, {
+            scale: new THREE.Vector3(0.11 / (PLAT_WIDTH + 0.04), 1.04 / 0.08, 0.14 / 0.16),
+          });
+        }
+        // Corner seal bridging PSD edge, platform curb, and viaduct parapet (zero pinhole gap!)
+        pushPlacement(endCornerSeals, fr.pos, fr.quat, side * 4.74, 0.68, 0);
+
+        // Framed glass + grey lower panel transition wing-walls sealing both left/right ends onto the viaduct barriers
+        const wingX = side * 4.86;
+        [1.45, 4.25].forEach((ext) => {
+          const wFr = sampleLevelFrame(sDist + endZ + endSign * ext);
+          pushPlacement(endWingPanels, wFr.pos, wFr.quat, wingX, 0.56, 0);
+          pushPlacement(endWingFrames, wFr.pos, wFr.quat, wingX, 1.60, 0);
+          pushPlacement(endWingGlass, wFr.pos, wFr.quat, wingX, 2.24, 0);
+          pushPlacement(endWingFrames, wFr.pos, wFr.quat, wingX, 2.90, 0);
+        });
+        [0.05, 2.85, 5.65].forEach((mExt) => {
+          const mFr = sampleLevelFrame(sDist + endZ + endSign * mExt);
+          pushPlacement(endWingMullions, mFr.pos, mFr.quat, wingX, 2.24, 0);
+        });
+      });
+    });
 
     // 4. Curved Steel Portal Ribs & Columns cleanly outside outer platform walls (±9.70m)
     for (let k = 0; k <= 6; k++) {
@@ -604,13 +665,14 @@ export function buildAllStations(
     }
     {
       const fr = sampleLevelFrame(sDist - 47);
-      [-1, 1].forEach((sideNum) => pushPlacement(tvms, fr.pos, fr.quat, sideNum * 8.15, 2.05, 0));
+      [-1, 1].forEach((sideNum) => pushPlacement(tvms, fr.pos, fr.quat, sideNum * (PLAT_OUTER_X - 0.56), 2.04, 0));
     }
     if (st.archetype === 'mall_plaza' || st.archetype === 'cbd_glass' || st.archetype === 'transit_arch') {
-      const fr = sampleLevelFrame(sDist + 44);
+      // Slim modern dark-framed glass kiosk tucked flush against the outer glass wall (never blocks walkway!)
+      const fr = sampleLevelFrame(sDist + 42);
       [-1, 1].forEach((sideNum) => {
-        pushPlacement(kiosks, fr.pos, fr.quat, sideNum * 8.30, 2.35, 0);
-        pushPlacement(kioskSigns, fr.pos, fr.quat, sideNum * 7.41, 3.35, 0);
+        pushPlacement(kiosks, fr.pos, fr.quat, sideNum * (PLAT_OUTER_X - 0.52), 2.28, 0);
+        pushPlacement(kioskSigns, fr.pos, fr.quat, sideNum * (PLAT_OUTER_X - 0.85), 3.12, 0);
       });
     }
     {
@@ -668,6 +730,18 @@ export function buildAllStations(
   buildInst(yellowLines, yellowLineGeo, safetyLineMat);
   const backGlassIm = buildInst(backWallsGlass, backWallGeo, glassCanopyStdMat, false, 3);
   buildInst(backWallsSolid, backWallGeo, steelFrameMat);
+  buildInst(backWallMullions, backMullionGeo, psdTrimMat);
+  buildInst(backWallRails, backRailGeo, psdTrimMat);
+  buildInst(endBalCurbs, endBalCurbGeo, endPanelMat, true);
+  buildInst(endUnderAprons, endUnderApronGeo, endPanelMat, true);
+  buildInst(innerSkirts, innerSkirtGeo, endPanelMat);
+  buildInst(endWingPanels, endWingPanelGeo, endPanelMat, true);
+  buildInst(endCornerSeals, endCornerSealGeo, endPanelMat);
+  const endBalGlassIm = buildInst(endBalGlass, endBalGlassGeo, glassCanopyStdMat, false, 4);
+  const endWingGlassIm = buildInst(endWingGlass, endWingGlassGeo, glassCanopyStdMat, false, 4);
+  buildInst(endBalFrames, endBalRailGeo, psdTrimMat);
+  buildInst(endWingFrames, endWingRailGeo, psdTrimMat);
+  buildInst(endWingMullions, endWingMullionGeo, psdTrimMat);
   buildInst(fascias, fasciaGeo, fasciaBatchMat);
   buildInst(psdHeaders, psdHeaderGeo, steelFrameMat);
   buildInst(lamps, lampSegGeo, sharedLightsMat);
@@ -685,7 +759,7 @@ export function buildAllStations(
   buildInst(endScreenRails, endScreenRailGeo, psdTrimMat);
   buildInst(endScreenBands, endScreenBandGeo, psdSafetyBandMat);
 
-  [escIm, liftIm, backGlassIm, skyIm].forEach((m) => {
+  [escIm, liftIm, backGlassIm, skyIm, endBalGlassIm, endWingGlassIm].forEach((m) => {
     if (m) glassCanopyInstMeshes.push(m);
   });
   if (endScreenIm) psdEndGlassInstMeshes.push(endScreenIm);
@@ -699,22 +773,25 @@ export function buildAllStations(
   buildInst(stopBoards, stopBoardGeo, stopBoardMat);
 
   const setNightFactor = (factor: number) => {
-    sharedLightsMat.emissiveIntensity = 0.28 + factor * 2.4;
+    sharedLightsMat.emissiveIntensity = 0.36 + factor * 2.85;
   };
 
   const setGraphicsQuality = (quality: GraphicsQuality, isSoftwareGl = false) => {
-    const usePhysical = !isSoftwareGl && (quality === 'high' || quality === 'ultra');
-    const targetCanopy = usePhysical ? glassCanopyPhysMat : glassCanopyStdMat;
-    const targetPsd = usePhysical ? psdGlassPhysMat : psdGlassStdMat;
+    // Keep heavy clearcoat physical glass solely on sliding PSD doors in Ultra mode to prevent
+    // DoubleSide transparent overdraw stalls on large curtain walls & skylights across Low–Ultra!
+    const usePhysicalLeaves = !isSoftwareGl && quality === 'ultra';
+    const targetPsdLeaf = usePhysicalLeaves ? psdGlassPhysMat : psdGlassStdMat;
     glassCanopyInstMeshes.forEach((im) => {
-      im.material = targetCanopy;
+      im.material = glassCanopyStdMat;
     });
     psdEndGlassInstMeshes.forEach((im) => {
-      im.material = targetPsd;
+      im.material = psdGlassStdMat;
     });
     psdGlassLeafMeshes.forEach((m) => {
-      m.material = targetPsd;
+      m.material = targetPsdLeaf;
     });
+    // Keep unused glassCanopyPhysMat clean for disposal symmetry
+    void glassCanopyPhysMat;
   };
 
   const setStationDoorProgress = (

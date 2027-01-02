@@ -212,17 +212,35 @@ function makePlatformTexture() {
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#d3d9e0';
-  ctx.fillRect(0, 0, 512, 512);
 
-  for (let i = 0; i < 2000; i++) {
-    const v = 195 + Math.floor(Math.random() * 28);
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
-    ctx.fillRect(Math.random() * 512, Math.random() * 512, 3, 3);
+  const tile = 64;
+  for (let y = 0; y < 512; y += tile) {
+    for (let x = 0; x < 512; x += tile) {
+      const n = ((x / tile) * 7 + (y / tile) * 13) % 5;
+      const base = 188 + n * 4;
+      ctx.fillStyle = `rgb(${base},${base + 6},${base + 14})`;
+      ctx.fillRect(x, y, tile, tile);
+
+      // Subtle diagonal architectural sheen per tile
+      const grad = ctx.createLinearGradient(x, y, x + tile, y + tile);
+      grad.addColorStop(0, 'rgba(255,255,255,0.12)');
+      grad.addColorStop(1, 'rgba(15,23,42,0.06)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(x, y, tile, tile);
+    }
   }
-  ctx.strokeStyle = 'rgba(71,85,105,0.28)';
+
+  // Fine crisp micro-speckle for ceramic realism
+  for (let i = 0; i < 1400; i++) {
+    const v = 205 + Math.floor(Math.random() * 35);
+    ctx.fillStyle = `rgba(${v},${v + 4},${v + 8},0.22)`;
+    ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+  }
+
+  // Crisp slate grout lines
+  ctx.strokeStyle = 'rgba(51,65,85,0.34)';
   ctx.lineWidth = 2;
-  for (let i = 0; i <= 512; i += 64) {
+  for (let i = 0; i <= 512; i += tile) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
     ctx.lineTo(i, 512);
@@ -232,19 +250,6 @@ function makePlatformTexture() {
     ctx.lineTo(512, i);
     ctx.stroke();
   }
-  // Tactile yellow dots strip
-  ctx.fillStyle = '#eab308';
-  ctx.fillRect(24, 0, 34, 512);
-  ctx.fillStyle = '#a16207';
-  for (let y = 6; y < 512; y += 16) {
-    for (let x = 30; x < 54; x += 10) {
-      ctx.beginPath();
-      ctx.arc(x, y, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  ctx.fillStyle = '#dc2626';
-  ctx.fillRect(64, 0, 8, 512);
 
   return finalizeColorTex(c, 1, 4);
 }
